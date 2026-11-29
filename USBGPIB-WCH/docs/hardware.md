@@ -10,8 +10,8 @@ USB-C J1 ── VBUS ─► B5819W (D1) ─► +5V = VDD (about 4.7 V) ─► MC
   │ D+/D− ─► ESD (U2 SRV05-4) ─► PC17/PC16 direct (no series R; 10k D+ pull-up inside)
   │ CC1/CC2 ─► 5K1 each to GND (R1/R2)
 CH32X035G8U6 (U1, 48 MHz HSI, no crystal)
-  ├─ DIO1-8 on PA0-PA7, controls on PB0/3/4/1-5/6/7/8/9 ──► GPIB plug J3 (direct, open-drain, no drivers)
-  ├─ PB12 ► status LED D2 (active low, 1k from +5V)
+  ├─ DIO1-8 on PA0-PA7 (DIO4/5 swapped), controls on PB0/3/4/6/7/8/9/12 ──► GPIB plug J3 (direct, open-drain, no drivers)
+  ├─ PC3 ► status LED D2 (active low, 1k from +5V)
   ├─ SW1 ISP: +5V ─ 4k7 ─ SW1 ─ D+ (ROM bootloader at power-up; the only bootloader)
   └─ PC18/PC19 SDI + PB10/PB11 USART1 ─► debug header J4 (GND SWIO SWCLK − RX TX GND)
 ```
@@ -23,19 +23,22 @@ CH32X035G8U6 (U1, 48 MHz HSI, no crystal)
 | 1 | PC15/CC2 | spare | | PD PHY pin; CC uses external Rd |
 | 2 | VDD | +5V | | 100n + 10u (C4, C5); 10u (C3) at D1 |
 | 3 | PC0 | spare | | |
-| 4 | PC3 | spare | | |
-| 5–12 | PA0–PA7 | DIO1–DIO8 | 1–4, 13–16 | bit order: a byte is one GPIOA read / one BSHR write |
+| 4 | PC3 | LED_N | | sinks the LED current (about 2 mA; PC sinks 32 mA); D2 sits straight above |
+| 5–7 | PA0–PA2 | DIO1–DIO3 | 1–3 | |
+| 8 | PA3 | DIO5 | 13 | DIO4 / DIO5 swapped for routing: one GPIOA read / BSHR write through a 256-entry table, as LANGPIB-WCH |
+| 9 | PA4 | DIO4 | 4 | |
+| 10–12 | PA5–PA7 | DIO6–DIO8 | 14–16 | |
 | 13 | PB0 | EOI | 5 | |
-| 14 | PB3 | DAV | 6 | |
-| 15 | PB4 | NRFD | 7 | |
-| 16 | PB1/PB5 | SRQ | 10 | bonded pair inside the G8U6 (DS note 5): input only; SRQ is only read |
-| 17 | PB6 | NDAC | 8 | |
-| 18 | PB7 | IFC | 9 | |
-| 19 | PB8 | ATN | 11 | 100k (R5) to GND: `phy_connected()` |
-| 20 | PB9 | REN | 17 | |
+| 14 | PB3 | REN | 17 | |
+| 15 | PB4 | DAV | 6 | |
+| 16 | PB1/PB5 | spare | | bonded pair inside the G8U6 (DS note 5): input only |
+| 17 | PB6 | NRFD | 7 | |
+| 18 | PB7 | NDAC | 8 | |
+| 19 | PB8 | IFC | 9 | |
+| 20 | PB9 | SRQ | 10 | |
 | 21 | PB10 | UART_TX | | USART1 TX, J4 pin 6 |
 | 22 | PB11 | UART_RX | | USART1 RX, J4 pin 5 |
-| 23 | PB12 | LED_N | | sinks the LED current (about 2 mA) |
+| 23 | PB12 | ATN | 11 | 100k (R5) to GND: `phy_connected()` |
 | 24 | PC19 | SWCLK | | SDI DCK, J4 pin 3 |
 | 25 | PC18 | SWIO | | SDI DIO, J4 pin 2 |
 | 26 | PC16/UDM | USB_DM | | bonded to PC11 inside (DS note 4) |
@@ -43,7 +46,12 @@ CH32X035G8U6 (U1, 48 MHz HSI, no crystal)
 | 28 | PC14/CC1 | spare | | |
 | EP (29) | GND | GND | | the package's only ground |
 
-The map is the schematic's first cut; it gets re-scored against the placement before routing.
+Scored against the placement with kicad-tools `pinmap.py` (2026-11-29). The MCU turns so USB faces the ESD chip;
+SDI (fixed on PC18/PC19) and USART1 then share its east side and reach J4 on B.Cu. Free choices: DIO in any order on
+PA0-PA7 (the only PA pins on QFN-28), controls on any PB pin that can drive. The GPIB lines went from 10 crossing pairs
+(REN in six of them) and 3 wraps to 1 crossing (DIO8 / EOI, which J3's layer change takes) and 3 wraps (DIO1-3 leave the north
+side, unavoidable with USB east). USART alternatives on this package (RM AFIO_PCFR1): USART3 PB3/PB4, USART4 TX PB0
+with RX on the input-only PB1; neither shortened the J4 run, and dropping the UART scored the same.
 
 ## Design decisions
 
