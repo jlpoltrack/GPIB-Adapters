@@ -3,13 +3,13 @@
 
 /* USBGPIB-WCH identity for gpib-core */
 
-#define APP_PROLOGIX_VERSION "USBGPIB-WCH version 0.1 (Prologix GPIB-USB compatible)"
+#define APP_PROLOGIX_VERSION "USBGPIB-WCH version 0.3 (Prologix GPIB-USB compatible)"
 
 /* WARNING: 1209:0001 is the pid.codes test PID, for private testing only. It is not unique and must not ship on
  * boards that are distributed: register a PID at pid.codes and put it here. */
 #define APP_USB_VID          0x1209
 #define APP_USB_PID          0x0001
-#define APP_USB_BCD          0x0010 /* firmware v0.1 */
+#define APP_USB_BCD          0x0030 /* firmware v0.3 (0.2 skipped: the family shares the release number) */
 #define APP_USB_MANUFACTURER "USBGPIB-WCH"
 #define APP_USB_PRODUCT      "USB GPIB adapter"
 #define APP_DFU_ATTR         DFU_ATTR_WILL_DETACH /* detach lands in WCH's ROM ISP, not a DFU device */

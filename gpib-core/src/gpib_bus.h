@@ -33,8 +33,11 @@ typedef enum {
 #define GPIB_TERM 0x04 /* READ: term also ends the message */
 #define GPIB_IGNORE_EOI 0x08 /* READ: EOI doesn't end the message, but the job returns at it (eoi set) */
 #define GPIB_SOFT_TMO   0x10 /* READ: timeout_ms is per byte and ends the message normally (timed_out set) */
+#define GPIB_BYTE_TMO   0x20 /* WRITE, TALK_ONLY: timeout_ms restarts with each byte the listener takes */
 
 enum { GPIB_OWNER_TMC, GPIB_OWNER_CDC, GPIB_OWNER_VXI, GPIB_OWNER_RAW, GPIB_OWNER_PX_NET, GPIB_OWNERS }; /* RAW: TCP 5025, PX_NET: Prologix on TCP 1234 */
+/* job->owner of a priority job and of the bus's own unaddress (not front ends: no queue slot) */
+enum { GPIB_OWNER_PRIO = GPIB_OWNERS, GPIB_OWNER_BUS, GPIB_OWNER_CODES };
 
 typedef struct gpib_job {
 	/* request */
@@ -71,6 +74,7 @@ uint8_t gpib_last_owner(void); /* the front end that last submitted a job (prior
 void gpib_ifc(void);                              /* aborts every job, then interface clear */
 void gpib_ren(bool asserted);
 bool gpib_connected(void);
+bool gpib_unplugged(void); /* main loop: not connected on every call for UNPLUG_MS (5 ms) */
 bool gpib_srq(void);
 bool gpib_holds_bus(uint8_t owner);              /* that owner left an instrument addressed */
 uint8_t gpib_find_device(void);                   /* blocking scan; GPIB_NO_ADDR if nothing answers */

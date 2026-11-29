@@ -5,8 +5,8 @@
 stitching, and renders; re-runnable, KiCad closed). **First route done and clean:** DRC 0 (with the standard
 hole-clearance rules in `USBGPIB-WCH.kicad_dru`), 0 unconnected, parity 0, ERC 0, style_lint 0 (three accepted
 exceptions in `Hardware/style_lint.ignore`). Reviewed once by an independent pass; its must-fix items are in.
-**Firmware v0.1 (2026-11-29):** `Firmware/`, gpib-core on the X035 with the USBGPIB-STM32 interface; builds clean
-(31.9 KB flash, 6.9 KB RAM + 6 KB stack), passes the host tests, built and tested in CI; not yet run on a board
+**Firmware v0.3 (2026-11-29, release v0.3.0):** `Firmware/`, gpib-core on the X035 with the USBGPIB-STM32 interface; builds clean
+(32.1 KB flash, 6.9 KB RAM + 6 KB stack), passes the host tests, built and tested in CI; not yet run on a board
 (`docs/firmware.md`: build, wchisp flashing, ROM-ISP entry, bring-up checklist).
 
 **Decisions (owner, 2026-11-29):** USB-C block usbc-y495-srv05 plus a B5819W on VBUS (an exception to the "no VBUS

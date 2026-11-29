@@ -18,7 +18,7 @@ yet run on a board.**
 | `lib/tinyusb/` | TinyUSB (submodule, the commit the other boards use) |
 | `test/` | host test of the pin layer on a mock GPIO, against the pin map in `hardware.md` |
 
-Size (v0.1): 31.9 KB flash of 61.5 KB; RAM 6.9 KB data + bss and a 6 KB stack of 20 KB (`size` counts the stack
+Size (v0.3): 32.1 KB flash of 61.5 KB; RAM 6.9 KB data + bss and a 6 KB stack of 20 KB (`size` counts the stack
 section as bss).
 
 ## Build and test

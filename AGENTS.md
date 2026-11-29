@@ -79,6 +79,16 @@ its own learning loop.
 - **Parallel sessions share this working tree and its index: leave nothing staged.** Reason: a `git submodule add`
   staged by one session went into another session's unrelated commit (5d6c22a, 2026-11-29); stage only when
   committing.
+- **Firmware versions follow the family release tag: v0.3.0 is 0.3 on every board (`APP_USB_BCD` 0x0030, the
+  `++ver` string).** Keep bcdDevice's low nibble free: it carries `usb_mode`. Reason: owner (2026-11-29); USBGPIB-STM32
+  went from 3.0 down to 0.3, which is safe because nothing (web flasher, dapboot, tools) compares versions.
+- **gpib-core: a write that may meet a slow listener uses `GPIB_BYTE_TMO` (timeout per accepted byte), never
+  `GPIB_SOFT_TMO`.** Reason: SOFT_TMO is read-only; on a write its timeout would end the job early as if done
+  (Prologix plotter writes timed out after 10 s for the whole line before v0.3.0).
+- **USBGPIB-STM32: `bootloader_update()` writes only an embedded dapboot matching `DAPBOOT_CRC`/`DAPBOOT_LEN`**,
+  generated from `dapboot.bin` into `build/gen/dapboot_crc.h` (python3) and compiled into `main`'s code, which sits
+  in flash before the image (check the map if the layout changes). Reason: a DFU download cut short inside the image
+  must not get a half-old dapboot written (no recovery but SWD).
 - **USBGPIB-STM32: change dapboot (its source or `BOOT_DEFS`) only when needed.** Reason: any change to `dapboot.bin`
   makes every board rewrite its bootloader pages on the next app update, and a power loss then needs SWD
   (`docs/firmware.md`).

@@ -149,8 +149,8 @@ function dev(f: Fake): USBDevice {
 
 describe('identify', () => {
   it('tells the apps apart by their USB strings and reads the version from bcdDevice', () => {
-    expect(identify(dev({ bcd: 0x0301, manufacturerName: 'USBGPIB-STM32', productName: 'USB GPIB adapter', dfuProtocol: 1 })))
-      .toEqual({ board: 'stm32', mode: 'app', version: '3.0' });
+    expect(identify(dev({ bcd: 0x0031, manufacturerName: 'USBGPIB-STM32', productName: 'USB GPIB adapter', dfuProtocol: 1 })))
+      .toEqual({ board: 'stm32', mode: 'app', version: '0.3' });
     expect(identify(dev({ bcd: 0x0012, manufacturerName: 'LANGPIB-WCH', productName: 'LAN GPIB adapter', dfuProtocol: 1 })))
       .toEqual({ board: 'wch', mode: 'app', version: '0.1' });
     expect(identify(dev({ bcd: 0x0010, productName: 'LAN GPIB adapter (simulated GPIB)' }))?.board).toBe('wch');

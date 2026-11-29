@@ -564,6 +564,7 @@ static void ctrl_job_done(void)
 			TMC_resetstates();
 			if (s_zlp_after_clear)
 			{
+				s_zlp_after_clear = false;
 				s_state = TMC_ZLP;
 				return;
 			}
@@ -672,8 +673,10 @@ static void rstb_task(void)
 /* Host abort or clear: stop the GPIB job, then (for INITIATE_CLEAR) send SDC before resetting */
 static void tmc_abort(void)
 {
-	bool in_pending = (s_state == TMC_IN_JOB) || (s_zlp_after_clear && (s_state == TMC_CTRL_JOB));
+	/* an IN request is outstanding: a read's job, or a clear that cut one short (the SRQ poll, GTL... are not) */
+	bool in_pending = (s_state == TMC_IN_JOB) || (s_zlp_after_clear && (s_state == TMC_CTRL_JOB) && (s_ctrl == CTRL_CLEAR));
 
+	s_zlp_after_clear = false;
 	gpib_abort(&s_job);
 	board_led_busy(false);
 	if (Endpoint_IsOUTReceived())

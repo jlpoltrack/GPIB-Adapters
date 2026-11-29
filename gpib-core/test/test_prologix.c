@@ -311,6 +311,45 @@ static void test_listen_only_capture(void)
 	assert(out_is("0\r\n"));
 }
 
+/* capture stopped by input before the talker sent EOI: what came in so far still reaches the host */
+static void test_listen_only_stop_keeps_tail(void)
+{
+	setup();
+	sim_dev_t *d = sim_add(5, -1);
+	d->talker = true;
+	sim_answer(d, "IN;SP1;PU0,0;", false);
+	send("++lon 1\n");
+	run();
+	assert(d->out_pos == 13);
+	send("\n");
+	run();
+	assert(out_is("IN;SP1;PU0,0;"));
+}
+
+/* a plotter taking ~0.1 s a byte: WRITE_TMO is per byte, not for the whole line */
+static void test_slow_listener_write(void)
+{
+	static char line[202];
+	for (int i = 0; i < 200; i++)
+		line[i] = (char)('0' + i % 10);
+	line[200] = '\n';
+	for (int ton = 0; ton <= 1; ton++) {
+		setup();
+		sim_dev_t *d = sim_add(5, -1);
+		d->slow = 20000;
+		d->listener = ton; /* talk-only: a listen-only device */
+		send(ton ? "++ton 1\n++eos 3\n" : "++eos 3\n");
+		send(line);
+		uint64_t t0 = sim_now_us;
+		while ((d->in_len < 200) && !d->ifc && (sim_now_us - t0 < 60000000ull)) {
+			prologix_run(&s_px);
+			gpib_task();
+		}
+		assert(d->in_len == 200 && !d->ifc && (sim_now_us - t0 > 12000000ull));
+		run();
+	}
+}
+
 static void test_talk_only_writes(void)
 {
 	setup();
@@ -386,6 +425,8 @@ int main(void)
 	test_scan_and_err();
 	test_misc();
 	test_listen_only_capture();
+	test_listen_only_stop_keeps_tail();
+	test_slow_listener_write();
 	test_talk_only_writes();
 	test_trace_and_usb();
 	test_settings_persist();

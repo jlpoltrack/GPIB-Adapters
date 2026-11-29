@@ -14,7 +14,11 @@ extern const uint8_t _settings_start[];
 #define MAGIC          0x5347u /* "GS" */
 #define VERSION        2u      /* bump only for incompatible layouts; appended fields need no bump */
 #define SETTLE_MS      200u
-#define WRITE_GAP_MS   60000u /* between automatic writes: a script changing settings can't wear the pages out */
+/* Between automatic writes: the gap doubles while changes keep coming (a script), up to an hour, and drops back
+ * once the settings have been left alone for an hour. Continuous changes cost ~24 writes a day, not 1440. */
+#define WRITE_GAP_MS   60000u
+#define WRITE_GAP_MAX  3600000u
+#define IDLE_MS        3600000u
 
 typedef struct {
 	uint16_t magic;
@@ -45,8 +49,9 @@ static int       s_slot;
 static uint32_t  s_seq;
 static bool      s_dirty;
 static uint32_t  s_last_change;
-static bool      s_written;     /* this boot */
+static bool      s_written;     /* since boot, or since the settings were last left alone */
 static uint32_t  s_last_write;
+static uint32_t  s_gap;         /* before the next automatic write */
 static record_t  s_rec;
 
 static const record_t *slot_ptr(unsigned slot)
@@ -119,12 +124,19 @@ void settings_init(void)
 	s_saved = settings;
 	s_dirty = false;
 	s_written = false;
+	s_gap = WRITE_GAP_MS;
 }
 
 void settings_changed(void)
 {
+	uint32_t now = board_millis();
+
+	if ((now - s_last_change) >= IDLE_MS) { /* left alone: write soon, as after boot */
+		s_written = false;
+		s_gap = WRITE_GAP_MS;
+	}
 	s_dirty = true;
-	s_last_change = board_millis();
+	s_last_change = now;
 }
 
 void settings_flush(void)
@@ -157,6 +169,8 @@ void settings_flush(void)
 	if (erase)
 		board_flash_erase(slot_ptr(next));
 	board_flash_write(slot_ptr(next), &s_rec, sizeof(s_rec));
+	if (s_written) /* another write since boot or idle: the next one waits twice as long */
+		s_gap = (s_gap < WRITE_GAP_MAX / 2u) ? 2u * s_gap : WRITE_GAP_MAX;
 	s_written = true;
 	s_last_write = board_millis();
 
@@ -173,6 +187,6 @@ void settings_task(void)
 {
 	uint32_t now = board_millis();
 
-	if (s_dirty && ((now - s_last_change) >= SETTLE_MS) && (!s_written || ((now - s_last_write) >= WRITE_GAP_MS)))
+	if (s_dirty && ((now - s_last_change) >= SETTLE_MS) && (!s_written || ((now - s_last_write) >= s_gap)))
 		settings_flush();
 }

@@ -67,8 +67,8 @@ static void idle(void)
 	update_task();
 }
 
-/* Rewrites the bootloader's sectors from the embedded copy when they differ. Sector 0 (its _start) goes last: only a
- * power loss in that one erase and write leaves a board that needs the SDI probe. */
+/* Rewrites the bootloader sectors that differ from the embedded copy, sector 0 (its _start) last. A power loss at any
+ * point of the rewrite leaves a board that needs the SDI probe. */
 static void bootloader_update(void)
 {
 	const uint8_t *flash = (const uint8_t *)BOOT_BASE;
@@ -82,8 +82,10 @@ static void bootloader_update(void)
 	for (unsigned off = (len - 1u) & ~(BOOT_SECTOR - 1u);; off -= BOOT_SECTOR) {
 		unsigned n = ((len - off) < BOOT_SECTOR) ? (len - off) : BOOT_SECTOR;
 		board_watchdog_feed();
-		board_flash_erase(flash + off);
-		board_flash_write(flash + off, boot_image + off, n);
+		if (memcmp(flash + off, boot_image + off, n) != 0) {
+			board_flash_erase(flash + off);
+			board_flash_write(flash + off, boot_image + off, n);
+		}
 		if (off == 0)
 			break;
 	}
@@ -163,7 +165,7 @@ int main(void)
 		if (s_dfu_detach && ((int32_t)(board_millis() - s_dfu_detach_at) >= 0))
 			board_enter_bootloader();
 
-		if (!gpib_connected()) { /* unplugged: detach from USB and reset; it reconnects once plugged in again */
+		if (gpib_unplugged()) { /* unplugged for 5 ms, not a glitch: detach from USB and reset; it reconnects once plugged in again */
 			board_led_mode(LED_OFF);
 			board_usb_disconnect();
 			board_delay_ms(500);

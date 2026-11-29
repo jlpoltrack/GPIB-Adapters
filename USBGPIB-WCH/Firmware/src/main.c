@@ -59,7 +59,7 @@ int main(void)
 		check_bootloader_entry();
 
 #ifndef BENCH_NO_BUS
-		if (!gpib_connected()) { /* unplugged: detach from USB and reset; it reconnects once plugged in again */
+		if (gpib_unplugged()) { /* unplugged for 5 ms, not a glitch: detach from USB and reset; it reconnects once plugged in again */
 			board_led_mode(LED_OFF);
 			board_usb_disconnect();
 			board_delay_ms(500);

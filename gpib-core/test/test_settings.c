@@ -112,6 +112,35 @@ static void test_settle_delay(void)
 	assert(s_writes == 3);
 }
 
+/* a script alternating a setting every second for two days: the gap backs off to an hour, then resets once idle */
+static void test_write_gap_backs_off(void)
+{
+	reset_flash(BOARD_FLASH_ERASED);
+	settings_init();
+	s_now = 1000;
+	for (unsigned i = 0; i < 2u * 24u * 3600u; i++) {
+		settings.autoid = (uint8_t)(1 + (i & 1));
+		settings_changed();
+		s_now += 1000;
+		settings_task();
+	}
+	assert(s_writes >= 48 && s_writes <= 60); /* 1, 2, 4 ... 32 minutes, then hourly (was one a minute: 2880) */
+	settings_flush();
+	unsigned writes = s_writes;
+
+	s_now += 3600000; /* left alone for an hour: the next two changes are a minute apart again */
+	settings.autoid = AUTOID_OFF;
+	settings_changed();
+	s_now += 200;
+	settings_task();
+	assert(s_writes == writes + 1);
+	settings.autoid = AUTOID_SLOWEST;
+	settings_changed();
+	s_now += 60000;
+	settings_task();
+	assert(s_writes == writes + 2);
+}
+
 static void test_failed_write_is_retried(void)
 {
 	reset_flash(BOARD_FLASH_ERASED);
@@ -222,6 +251,7 @@ int main(void)
 	test_defaults_on_empty_flash();
 	test_roundtrip();
 	test_settle_delay();
+	test_write_gap_backs_off();
 	test_failed_write_is_retried();
 	test_unchanged_costs_nothing();
 	test_garbage_is_ignored_and_replaced();

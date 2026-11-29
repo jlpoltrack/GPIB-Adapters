@@ -8,6 +8,7 @@
 #include "prologix.h"
 #include "trace.h"
 #include "tusb.h"
+#include "dapboot_crc.h" /* generated: DAPBOOT_CRC and DAPBOOT_LEN of dapboot.bin (Makefile) */
 #include <string.h>
 
 extern const uint8_t dapboot_image[], dapboot_image_end[]; /* src/dapboot_image.c */
@@ -30,8 +31,22 @@ static void check_bootloader_entry(void)
 		board_enter_bootloader();
 }
 
-/* Rewrites the bootloader pages from the embedded dapboot.bin when they differ, so a DFU update of the app carries a
- * new dapboot along. Page 0 (its vector table) goes last: only a power loss in that one erase and write needs SWD. */
+static uint32_t crc32(const uint8_t *p, unsigned len)
+{
+	uint32_t c = 0xFFFFFFFFu;
+
+	while (len--) {
+		c ^= *p++;
+		for (int k = 0; k < 8; k++)
+			c = (c >> 1) ^ (0xEDB88320u & -(c & 1u));
+	}
+	return ~c;
+}
+
+/* Rewrites the bootloader pages that differ from the embedded dapboot.bin, so a DFU update of the app carries a new
+ * dapboot along. A power loss during the rewrite (~60 ms a page, all 8 pages ~0.5 s) leaves a board only SWD revives.
+ * DAPBOOT_CRC/LEN sit in this code, which the download writes before the image: a download cut short in the image
+ * can't match, so a half-old copy is never written. */
 static void bootloader_update(void)
 {
 	const uint8_t *flash = (const uint8_t *)FLASH_BASE;
@@ -39,11 +54,15 @@ static void bootloader_update(void)
 
 	if (memcmp(flash, dapboot_image, len) == 0)
 		return;
-	board_watchdog_feed();
+	if ((len != ((DAPBOOT_LEN + 1u) & ~1u)) || (crc32(dapboot_image, DAPBOOT_LEN) != DAPBOOT_CRC))
+		return;
 	for (unsigned off = (len - 1) & ~(BOARD_FLASH_PAGE_SIZE - 1);; off -= BOARD_FLASH_PAGE_SIZE) {
 		unsigned n = len - off < BOARD_FLASH_PAGE_SIZE ? len - off : BOARD_FLASH_PAGE_SIZE;
-		board_flash_erase(flash + off);
-		board_flash_write(flash + off, dapboot_image + off, n);
+		board_watchdog_feed();
+		if (memcmp(flash + off, dapboot_image + off, n) != 0) { /* page 0, the vector table, goes last */
+			board_flash_erase(flash + off);
+			board_flash_write(flash + off, dapboot_image + off, n);
+		}
 		if (off == 0)
 			break;
 	}
@@ -89,7 +108,7 @@ int main(void)
 		check_bootloader_entry();
 
 #ifndef BENCH_NO_BUS
-		if (!gpib_connected()) { /* unplugged: detach from USB and reset; it reconnects once plugged in again */
+		if (gpib_unplugged()) { /* unplugged for 5 ms, not a glitch: detach from USB and reset; it reconnects once plugged in again */
 			board_led_mode(LED_OFF);
 			board_usb_disconnect();
 			board_delay_ms(500);
