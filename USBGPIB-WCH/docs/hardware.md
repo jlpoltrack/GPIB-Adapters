@@ -11,8 +11,8 @@ USB-C J1 ── VBUS ─► B5819W (D1) ─► +5V = VDD (about 4.7 V) ─► MC
   │ CC1/CC2 ─► 5K1 each to GND (R1/R2)
 CH32X035G8U6 (U1, 48 MHz HSI, no crystal)
   ├─ DIO1-8 on PA0-PA7, controls on PB0/3/4/1-5/6/7/8/9 ──► GPIB plug J3 (direct, open-drain, no drivers)
-  ├─ PB12 ► status LED D2 (active low, 1k from +5V)   ├─ PC0 ◄ SW1 DFU to GND
-  ├─ SW2 ISP: +5V ─ 4k7 ─ SW2 ─ D+ (ROM bootloader at power-up)
+  ├─ PB12 ► status LED D2 (active low, 1k from +5V)
+  ├─ SW1 ISP: +5V ─ 4k7 ─ SW1 ─ D+ (ROM bootloader at power-up; the only bootloader)
   └─ PC18/PC19 SDI + PB10/PB11 USART1 ─► debug header J4 (GND SWIO SWCLK − RX TX GND)
 ```
 
@@ -22,7 +22,7 @@ CH32X035G8U6 (U1, 48 MHz HSI, no crystal)
 |---|---|---|---|---|
 | 1 | PC15/CC2 | spare | | PD PHY pin; CC uses external Rd |
 | 2 | VDD | +5V | | 100n (C3); 10u (C2) at D1 |
-| 3 | PC0 | DFU_N | | SW1 to GND, internal pull-up |
+| 3 | PC0 | spare | | |
 | 4 | PC3 | spare | | |
 | 5–12 | PA0–PA7 | DIO1–DIO8 | 1–4, 13–16 | bit order: a byte is one GPIOA read / one BSHR write |
 | 13 | PB0 | EOI | 5 | |
@@ -60,10 +60,13 @@ The map is the schematic's first cut; it gets re-scored against the placement be
    (VIH 2.4 V / VIL 1.1 V at 5 V). PA/PB sink 100 mA at VOL ≤ 0.5 V (DS Table 3-14); limits are 40 mA per pin and
    200 mA total (DS Table 3-1). About 1.5 mA per instrument per line, so drive is not the limit on bus size
    (the F103 board's 8 mA pins were).
-5. **Two buttons.** SW1 (PC0) is read by our DFU bootloader at reset. SW2 pulls D+ to +5V through 4k7 when pressed at
-   power-up, which starts WCH's ROM USB/UART bootloader (recovery without a probe). Pressed while running, it disturbs USB.
+5. **No bootloader of our own: WCH's ROM USB/UART ISP is the only one** (owner, 2026-11-29). SW1 pulls D+ to +5V
+   through 4k7; held while plugging in, it starts the ROM bootloader. Firmware enters it too (`++dfu`, `!reset`, DFU_DETACH):
+   write KEY1 / KEY2 (0x45670123, 0xCDEF89AB) to `FLASH_BOOT_MODEKEYR`, set `FLASH_STATR.BOOT_MODE`, software reset
+   (RM §20.3). The ROM can't be overwritten, so a failed update is retried, never bricked; the app gets the whole 62 KB.
+   Updates need WCH's ISP protocol (WCHISPTool or `wchisp`), not standard DFU. Pressing SW1 while running disturbs USB.
 6. **Type-C sink Rd on the board (R1/R2 5k1).** The PD PHY's own pull-downs need firmware, so without external Rd a
    Type-C source never turns VBUS on. PC14/PC15 stay free.
 7. **No reset pin on QFN-28.** J4 keeps LANGPIB-WCH's 1x7 order with pin 4 (NRST) open, so the same probe cable fits;
-   recovery is SDI or SW2.
+   recovery is SDI or SW1.
 8. **ATN 100k pull-down (R5)** as on the other boards: with no instrument, ATN reads low.

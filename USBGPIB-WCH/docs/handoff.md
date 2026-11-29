@@ -5,20 +5,24 @@ MCU symbol from `lib/gen_sym_ch32x035.py`). ERC 0, sch_lint clean, netlist check
 (`hardware.md`). No board file, no firmware.
 
 **Decisions (owner, 2026-11-29):** USB-C block usbc-y495-srv05 plus a B5819W on VBUS (an exception to the "no VBUS
-diode" rule: non-FT pins back-feed from the bus, and VBUS can exceed the 5.3 V USB limit); both buttons (SW1 DFU on
-PC0, SW2 ROM ISP on D+); 1x7 debug header with pin 4 open; status-leds block (one green, 1k from +5V); the
+diode" rule: non-FT pins back-feed from the bus, and VBUS can exceed the 5.3 V USB limit); no bootloader of our own,
+one button (SW1: ROM ISP via D+; firmware also enters the ROM by BOOT_MODE + soft reset); 1x7 debug header with pin 4 open; status-leds block (one green, 1k from +5V); the
 USBGPIB-STM32 GPIB plug with the 100k ATN pull-down. QFN-28 package, VDD straight from 5 V.
 
 **Parts:** U1 CH32X035G8U6 C7437027 (extended, 7.5k in stock 2026-11-29), J1 Y495 C52209111 (extended), U2 SRV05-4
-C85364, D1 B5819W C8598, D2 KT-0805G C2297, SW1/SW2 TS-1088 C720477; passives basic, caps 25 V+. Extended types: 2.
+C85364, D1 B5819W C8598, D2 KT-0805G C2297, SW1 TS-1088 C720477; passives basic, caps 25 V+. Extended types: 2.
+Cost estimate (live JLC prices, 2026-11-29): parts about $1.00 per board, 5 assembled about $26.60 with the PCB
+priced as USBGPIB-STM32's (that board: $29.69); the second extended fee ($3.09) takes most of the saving at 5.
 J3 (GPIB plug) and J4 (header) DNP, hand-soldered. Footprint: stock `QFN-28-1EP_4x4mm_P0.4mm_EP2.4x2.4mm` (DS: EP 2.7 ±0.2).
 
 **Next:** design-block review before placement; floorplan (board size, J1 and J3 edges; likely the USBGPIB-STM32
 outline); placement; pin-map review against the placement (the GPIB lines are free within PA/PB as long as DIO stays on
-GPIOA); routing. Firmware: a CH32X035 board port of `gpib-core` (USB FS driver, USB_PHY_V33 / UDP_PUE setup, DFU bootloader).
+GPIOA); routing. Firmware: a CH32X035 board port of `gpib-core` (USB FS driver, USB_PHY_V33 / UDP_PUE setup, ROM-ISP
+entry for `++dfu` / `!reset` / DFU_DETACH; app linked at 0x08000000, about 37-40 KB estimated from LANGPIB-WCH's RV32IMAC objects).
 
 **Open:**
 - Check on the first board: VDD under load (D1 drop), USB enumeration on HSI across temperature, the back-fed
-  unpowered case (VDD level with an instrument on, no USB), SW2 entering the ROM bootloader.
+  unpowered case (VDD level with an instrument on, no USB), SW1 and BOOT_MODE entering the ROM bootloader at VDD = 4.7 V
+  (WCH's boards run it at 3.3 V; with SW1 pressed D+ sits near 3.8 V against the host's 15k), `wchisp` support for the X035.
 - Does a back-fed VDD (about 3-4 V from the bus) start the MCU? It may run without USB; harmless if the firmware
   keeps the GPIB pins released until USB enumerates.
