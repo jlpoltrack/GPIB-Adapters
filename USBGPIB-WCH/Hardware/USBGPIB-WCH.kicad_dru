@@ -1,0 +1,6 @@
+(version 1)
+(rule "hole clearance"
+  (constraint hole_clearance (min 0.25mm)))
+(rule "npth hole clearance"
+  (condition "A.Pad_Type == 'NPTH, mechanical' || B.Pad_Type == 'NPTH, mechanical'")
+  (constraint hole_clearance (min 0.2mm)))
