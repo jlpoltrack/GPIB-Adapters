@@ -18,6 +18,11 @@ enum { STRID_LANGID = 0, STRID_MANUFACTURER, STRID_PRODUCT, STRID_SERIAL, STRID_
 
 #define VENDOR_REQUEST_MICROSOFT 1
 
+/* DFU runtime attributes; a board whose detach lands somewhere other than a DFU device clears CAN_DOWNLOAD */
+#ifndef APP_DFU_ATTR
+#define APP_DFU_ATTR (DFU_ATTR_WILL_DETACH | DFU_ATTR_CAN_DOWNLOAD)
+#endif
+
 /* Composite with an IAD (CDC); bcdUSB 2.01 makes Windows ask for the BOS (MS OS 2.0) descriptor.
  * bcdDevice carries the interface set (settings.usb_mode), so Windows doesn't reuse a cached layout. */
 static tusb_desc_device_t desc_device = {
@@ -119,7 +124,7 @@ static void build_configuration(void)
 	}
 #endif
 	{ /* DFU runtime: DFU_DETACH reboots into the bootloader (board_enter_bootloader()) */
-		uint8_t const block[] = { TUD_DFU_RT_DESCRIPTOR(itf, STRID_DFU, DFU_ATTR_WILL_DETACH | DFU_ATTR_CAN_DOWNLOAD, 1000, 1024) };
+		uint8_t const block[] = { TUD_DFU_RT_DESCRIPTOR(itf, STRID_DFU, APP_DFU_ATTR, 1000, 1024) };
 		memcpy(&desc_configuration[len], block, sizeof(block));
 		len += sizeof(block);
 		itf_dfu = itf++;

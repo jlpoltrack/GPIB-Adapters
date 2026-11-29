@@ -24,10 +24,11 @@
 #define GTL 0x01
 #define LLO 0x11
 
-#define OWNER_PRIO GPIB_OWNERS
-#define OWNER_BUS  (GPIB_OWNERS + 1) /* the bus's own unaddress after an abort */
+#define OWNER_PRIO GPIB_OWNER_PRIO
+#define OWNER_BUS  GPIB_OWNER_BUS /* the bus's own unaddress after an abort */
 #define RX_GRACE_MS 1000 /* a soft timeout waits this long for a byte already in its handshake */
 #define BUDGET_MS  2 /* per gpib_task() call, so USB keeps being serviced */
+#define UNPLUG_MS  5 /* ATN must read low this long, sample after sample, for gpib_unplugged() */
 
 enum { A_BUSY, A_MORE, A_DONE, A_NO_LISTENER };
 
@@ -256,10 +257,13 @@ static int advance(gpib_job_t *j)
 			return A_BUSY;
 		if (st == PHY_NO_LISTENER)
 			return A_NO_LISTENER;
-		if (s_inflight == IF_CMD)
+		if (s_inflight == IF_CMD) {
 			s_iq++;
-		else
+		} else {
 			j->done++;
+			if (j->flags & GPIB_BYTE_TMO)
+				j->deadline = board_millis() + j->timeout_ms;
+		}
 		s_inflight = IF_NONE;
 		return A_MORE;
 	case IF_RX:
@@ -511,6 +515,24 @@ bool gpib_connected(void)
 	if (s_active || s_suspended || (s_lock >= 0) || (s_mode != ADDR_NONE))
 		return true;
 	return phy_connected();
+}
+
+/* a glitch on ATN (ESD, a cable moved) mustn't reset the adapter: unplugged only once every sample reads it */
+bool gpib_unplugged(void)
+{
+	static bool     s_low;
+	static uint32_t s_low_since;
+	uint32_t now = board_millis();
+
+	if (gpib_connected()) {
+		s_low = false;
+		return false;
+	}
+	if (!s_low) {
+		s_low = true;
+		s_low_since = now;
+	}
+	return (now - s_low_since) >= UNPLUG_MS;
 }
 
 bool gpib_srq(void)

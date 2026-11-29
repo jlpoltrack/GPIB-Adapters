@@ -222,9 +222,9 @@ after the WCH repo's `docs/bootloader-design.md`.
   it can't erase itself or the settings. Host tests (`make test`) cover the CRC, the header against `mkdfu.py`'s output
   and every block number. A USB download may fill the whole area; only network updates are limited to half of it.
 - **Embedded in the app** (USBGPIB-STM32's dapboot trick): the app carries `boot.bin` (`src/boot_image.c`, `.incbin`)
-  and at boot rewrites sectors 0-3 when they differ, sector 0 last, so a DFU update of the app updates the bootloader
-  too. So the design's WRPR on sectors 0-3 is not used. A power cut in the sector-0 rewrite (one 4 KB erase and
-  write) leaves a board only the SDI probe can revive; the log says `bootloader: updating` / `updated`.
+  and at boot rewrites the sectors of 0-3 that differ, sector 0 last, so a DFU update of the app updates the bootloader
+  too. So the design's WRPR on sectors 0-3 is not used. A power cut at any point of the rewrite leaves a board only
+  the SDI probe can revive; the log says `bootloader: updating` / `updated`.
 - **Image:** `tools/mkdfu.py` puts the 256-byte header (`bootloader/image.h`) in front of `langpib.bin` and the DFU
   suffix after it; `-sdi.hex` is header + image for the probe.
 - **USB IDs:** still pid.codes' test PID 1209:0001, as on the siblings (design question B2).

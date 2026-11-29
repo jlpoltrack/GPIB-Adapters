@@ -15,7 +15,7 @@
 
 #define LINE_MAX  PROLOGIX_LINE_MAX
 #define ESC       27
-#define WRITE_TMO 10000 /* ms: a listener that never takes a byte */
+#define WRITE_TMO 10000 /* ms per byte (GPIB_BYTE_TMO): a listener that stops taking bytes */
 
 enum { PX_IDLE, PX_WRITE, PX_READ, PX_READ_MORE, PX_JOB, PX_LON, PX_LON_MORE };
 enum { JOB_CLR, JOB_LOC, JOB_LLO, JOB_TRG, JOB_SPOLL };
@@ -176,10 +176,10 @@ static void send_data(bool final)
 	uint16_t len = final ? P->len : (uint16_t)(P->len - 1u);
 	if (P->ton)
 		P->job = (gpib_job_t){ .op = GPIB_OP_TALK_ONLY, .buf = P->line, .len = len, .timeout_ms = WRITE_TMO,
-		                      .flags = (final && settings.px_eoi) ? GPIB_EOI : 0 };
+		                      .flags = (uint8_t)(GPIB_BYTE_TMO | ((final && settings.px_eoi) ? GPIB_EOI : 0)) };
 	else
 		P->job = (gpib_job_t){ .op = GPIB_OP_WRITE, .addr = addr(), .buf = P->line, .len = len, .timeout_ms = WRITE_TMO,
-		                      .flags = final ? (uint8_t)(GPIB_END | (settings.px_eoi ? GPIB_EOI : 0)) : 0 };
+		                      .flags = (uint8_t)(GPIB_BYTE_TMO | (final ? (GPIB_END | (settings.px_eoi ? GPIB_EOI : 0)) : 0)) };
 	submit(&P->job);
 	P->state = PX_WRITE;
 }
@@ -527,8 +527,12 @@ void prologix_run(prologix_t *px)
 	case PX_LON:
 	case PX_LON_MORE: {
 		uint8_t c;
-		if (port_read(&c, 1)) { /* any input ends the capture */
+		if (port_read(&c, 1)) { /* any input ends the capture; bytes already received still go to the host */
 			gpib_abort(&P->job);
+			if (P->state == PX_LON) {
+				port_write(P->rbuf, P->job.done);
+				port_flush();
+			}
 			P->state = PX_IDLE;
 			input(c);
 			break;

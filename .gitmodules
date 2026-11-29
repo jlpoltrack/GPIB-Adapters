@@ -17,3 +17,6 @@
 	path = USBGPIB-STM32/bootloader/dapboot
 	url = https://github.com/devanlai/dapboot.git
 	ignore = dirty
+[submodule "USBGPIB-WCH/Firmware/lib/tinyusb"]
+	path = USBGPIB-WCH/Firmware/lib/tinyusb
+	url = https://github.com/hathach/tinyusb.git

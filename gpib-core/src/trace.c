@@ -47,12 +47,16 @@ static void put_hex(uint8_t v)
 static void trace_job(const gpib_job_t *j)
 {
 	static const char *const op[] = { "write", "read", "spoll", "sdc", "get", "gtl", "llo", "unaddr", "lon", "ton" };
-	static const char *const owner[] = { "TMC", "CDC", "VXI", "PRI", "BUS" };
+	static const char *const owner[] = {
+		[GPIB_OWNER_TMC] = "TMC", [GPIB_OWNER_CDC] = "CDC", [GPIB_OWNER_VXI] = "VXI", [GPIB_OWNER_RAW] = "RAW",
+		[GPIB_OWNER_PX_NET] = "PXN", [GPIB_OWNER_PRIO] = "PRI", [GPIB_OWNER_BUS] = "BUS",
+	};
+	_Static_assert(sizeof(owner) / sizeof(owner[0]) == GPIB_OWNER_CODES, "a name for every owner code");
 	static const char *const status[] = { "ok", "pending", "TIMEOUT", "aborted", "NO LISTENER" };
 
 	put_u(board_millis());
 	put_c(' ');
-	put_s(owner[j->owner]);
+	put_s(((j->owner < GPIB_OWNER_CODES) && owner[j->owner]) ? owner[j->owner] : "?");
 	put_c(' ');
 	put_s(op[j->op]);
 	if ((j->op != GPIB_OP_LLO) && (j->op != GPIB_OP_UNADDRESS) && (j->op < GPIB_OP_LISTEN_ONLY)) {

@@ -1,0 +1,7 @@
+via_in_pad U1.29   # EP GND vias on the ViaCross footprint's paste-free cross (rule 7c): the EP is the only GND
+narrow_pin_trace U1   # 0.2 for every lane at U1 (one width at the chip): front-row GPIB lanes pass J3's 0.46 mm pad gaps
+width_change VBUS   # power: 0.6 at J1 (block), 0.5 runs, 0.2 / 0.3 stubs into U2.5 and C1's 0402 pads
+gnd_via_reason 166.840,88.540   # rule 8b: fills the F.Cu pocket between NRFD / NDAC (review); midway between J3 pins, on the grid row
+gnd_via_reason 169.000,88.540   # rule 8b: pocket between NDAC / IFC (review)
+gnd_via_reason 171.160,88.540   # rule 8b: pocket between IFC / SRQ (review)
+gnd_via_reason 170.750,81.500   # ties the GND strip between D+ / D- at its west end (review); U2 via ties the east end

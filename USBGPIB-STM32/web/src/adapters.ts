@@ -57,6 +57,8 @@ export function identify(dev: USBDevice): Detected | null {
   if (dev.productId === BOOT_FILTER.productId) return { board: 'stm32', mode: 'boot' };
   if (dev.productId !== APP_FILTER.productId) return null;
   const names = `${dev.manufacturerName ?? ''} ${dev.productName ?? ''}`;
+  // USBGPIB-WCH (same test VID:PID, "USB GPIB adapter") updates through WCH's ROM ISP (wchisp), not this flasher
+  if (/USBGPIB-WCH/i.test(names)) return null;
   const wchNames = /LANGPIB|LAN GPIB/i.test(names);
   // LANGPIB-WCH's bootloader: its own bcdDevice, product "LAN GPIB adapter DFU", one DFU-mode interface. 1209:0001 is
   // a shared test PID, so another device's strings rule it out (unreadable strings don't)
@@ -127,7 +129,7 @@ export function parseWchDfu(file: Uint8Array): WchImage {
   return { payload, version: `${(bcd >> 8).toString(16)}.${((bcd >> 4) & 0xf).toString(16)}` };
 }
 
-/** The firmware's own version from its `++ver` string, e.g. "3.0", or null. */
+/** The firmware's own version from its `++ver` string, e.g. "0.3", or null. */
 export function imageVersion(image: Uint8Array, board: Board): string | null {
   const prefix = new TextEncoder().encode(BOARDS[board].verPrefix);
   outer: for (let i = 0; i + prefix.length < image.length; i++) {

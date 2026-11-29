@@ -33,7 +33,7 @@ SRC_C := \
 
 SRC_S := $(CMSIS_DEV)/Source/Templates/gcc/startup_stm32f103xb.s
 
-INC := src $(GPIB_CORE_INC) $(TUSB)/src $(CMSIS_DEV)/Include $(CMSIS)/CMSIS/Core/Include
+INC := src $(BUILD)/gen $(GPIB_CORE_INC) $(TUSB)/src $(CMSIS_DEV)/Include $(CMSIS)/CMSIS/Core/Include
 
 ARCH := -mcpu=cortex-m3 -mthumb
 
@@ -51,7 +51,7 @@ DEFS := \
 
 CFLAGS := $(ARCH) $(DEFS) $(addprefix -I,$(INC)) \
 	-std=gnu11 -Os -g3 -ffunction-sections -fdata-sections \
-	-Wall -Wextra -MMD -MP
+	-Wall -Wextra -Werror -MMD -MP
 
 # Shared by the app and bring-up links; each rule names its own linker script and map
 LDFLAGS_COMMON := $(ARCH) -Wl,--gc-sections -Wl,--print-memory-usage --specs=nano.specs
@@ -102,6 +102,13 @@ $(DAPBOOT_BIN): $(wildcard $(DAPBOOT)/*.c $(DAPBOOT)/*.h $(DAPBOOT)/stm32f103/*.
 bootloader: $(DAPBOOT_BIN)
 
 $(BUILD)/src/dapboot_image.o: $(DAPBOOT_BIN)
+
+# CRC-32 and length of dapboot.bin, compiled into main.c's code: bootloader_update() rewrites only a matching copy
+$(BUILD)/gen/dapboot_crc.h: $(DAPBOOT_BIN)
+	@mkdir -p $(dir $@)
+	@python3 -c "import sys,zlib; d=open(sys.argv[1],'rb').read(); print('#define DAPBOOT_CRC 0x%08Xu\n#define DAPBOOT_LEN %uu' % (zlib.crc32(d), len(d)))" $< > $@
+
+$(BUILD)/src/main.o: $(BUILD)/gen/dapboot_crc.h
 
 # --- Programming ------------------------------------------------------------
 # PROG=pyocd (default) or PROG=openocd; both through an ST-Link on J4

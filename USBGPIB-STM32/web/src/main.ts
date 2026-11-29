@@ -4,6 +4,7 @@ import { APP_FILTER, BOOT_FILTER, detach, flash } from './dfu';
 import { BOARDS, identify, prepareImage, type Board, type Prepared } from './adapters';
 
 const USB_FILTER = { usbVendorId: 0x1209, usbProductId: 0x0001 };
+const FINISH_MS = 2000; // after a download, before "Done": the app's bootloader rewrite
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -332,7 +333,10 @@ async function writeFirmware(dev: USBDevice, board: Board): Promise<void> {
   bar.value = 0;
   fwStatus(`Writing ${sourceLabel(img)} to ${BOARDS[board].name}…`);
   await flash(dev, img.payload, (done, total) => (bar.value = done / total), BOARDS[board].flash);
-  fwStatus(`Done: ${BOARDS[board].name} now has ${sourceLabel(img)} (${img.payload.length} bytes). It restarts by itself.`);
+  // the new app may first rewrite the bootloader (up to ~0.5 s): unplugging then needs a debug probe
+  fwStatus(`${BOARDS[board].name} is starting the new firmware: don't unplug it…`);
+  await new Promise((r) => setTimeout(r, FINISH_MS));
+  fwStatus(`Done: ${BOARDS[board].name} now has ${sourceLabel(img)} (${img.payload.length} bytes).`);
 }
 
 async function fwUpdate(): Promise<void> {

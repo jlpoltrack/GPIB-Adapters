@@ -419,6 +419,26 @@ static void test_connected(void)
 	assert(!gpib_connected());
 }
 
+/* a short ATN glitch doesn't count as unplugged: it must read low on every sample for 5 ms */
+static void test_unplug_debounce(void)
+{
+	setup();
+	sim_add(5, -1);
+	assert(!gpib_unplugged());
+	sim_powered = false;
+	assert(!gpib_unplugged());
+	sim_now_us += 4000;
+	sim_powered = true; /* back before 5 ms: starts over */
+	assert(!gpib_unplugged());
+	sim_powered = false;
+	sim_now_us += 4000;
+	assert(!gpib_unplugged());
+	sim_now_us += 4000;
+	assert(!gpib_unplugged());
+	sim_now_us += 2000;
+	assert(gpib_unplugged());
+}
+
 int main(void)
 {
 	test_write();
@@ -448,6 +468,7 @@ int main(void)
 	test_talk_only();
 	test_trace_hook();
 	test_connected();
+	test_unplug_debounce();
 	puts("gpib bus: all tests passed");
 	return 0;
 }

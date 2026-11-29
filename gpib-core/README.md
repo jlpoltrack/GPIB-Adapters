@@ -1,7 +1,8 @@
 # gpib-core
 
 The board-independent firmware of the GPIB adapters, shared by
-[USBGPIB-STM32](../USBGPIB-STM32) and [LANGPIB-WCH](../LANGPIB-WCH) (`GPIB_CORE := ../../gpib-core` in their Makefiles). Descended from
+[USBGPIB-STM32](../USBGPIB-STM32), [LANGPIB-WCH](../LANGPIB-WCH) and [USBGPIB-WCH](../USBGPIB-WCH)
+(`GPIB_CORE := ../../gpib-core` in their Makefiles). Descended from
 [xyphro's UsbGpib](https://github.com/xyphro/UsbGpib) (MIT).
 
 | File | What |
@@ -26,7 +27,8 @@ In its own `src/`, ahead of `gpib-core/src` on the include path:
   erased flash word doesn't read 0xFFFFFFFF (WCH: 0xE339E339); included by `board.h`.
 - `board.c`: the functions declared in [src/board.h](src/board.h).
 - `gpib_pins.h`: the GPIB line macros and `gpib_pins_init()` used by `gpib_phy.c`.
-- `app_config.h`: `APP_USB_VID/PID/BCD`, `APP_USB_MANUFACTURER`, `APP_USB_PRODUCT`, `APP_PROLOGIX_VERSION`.
+- `app_config.h`: `APP_USB_VID/PID/BCD`, `APP_USB_MANUFACTURER`, `APP_USB_PRODUCT`, `APP_PROLOGIX_VERSION`; optional
+  `APP_DFU_ATTR` (DFU runtime attributes, default `WILL_DETACH | CAN_DOWNLOAD`).
 - `tusb_config.h`, `main.c` (main loop, USB interrupt), linker script, startup.
 
 The board Makefile includes `gpib-core.mk` and adds `$(GPIB_CORE_SRC)` (plus `$(GPIB_CORE_VXI_SRC)` and

@@ -27,6 +27,8 @@ test:
 	@$(BUILD)/test/test_netcfg
 	@$(HOSTCC) $(TFLAGS) test/test_http.c src/http.c src/netcfg.c src/settings.c -o $(BUILD)/test/test_http
 	@$(BUILD)/test/test_http
+	@$(HOSTCC) $(TFLAGS) test/test_trace.c src/trace.c -o $(BUILD)/test/test_trace
+	@$(BUILD)/test/test_trace
 
 # VXI-11 server with a simulated instrument; timeouts on the wall clock (SIM_WALL_CLOCK)
 host:
