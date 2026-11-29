@@ -23,6 +23,8 @@ entry for `++dfu` / `!reset` / DFU_DETACH; app linked at 0x08000000, about 37-40
 **Open:**
 - Check on the first board: VDD under load (D1 drop), USB enumeration on HSI across temperature, the back-fed
   unpowered case (VDD level with an instrument on, no USB), SW1 and BOOT_MODE entering the ROM bootloader at VDD = 4.7 V
-  (WCH's boards run it at 3.3 V; with SW1 pressed D+ sits near 3.8 V against the host's 15k), `wchisp` support for the X035.
+  (WCH's boards run it at 3.3 V; with SW1 pressed D+ sits near 3.8 V against the host's 15k).
+- Flashing: `wchisp` (ch32-rs) lists the CH32X035G8U6 (chip ID 86; release v0.3.0, main has the 62K flash fix). Chips
+  can arrive read-protected, which fails verify: run `wchisp config reset` first in production (wchisp issue #68).
 - Does a back-fed VDD (about 3-4 V from the bus) start the MCU? It may run without USB; harmless if the firmware
   keeps the GPIB pins released until USB enumerates.
