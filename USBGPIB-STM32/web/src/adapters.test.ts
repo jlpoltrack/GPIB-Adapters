@@ -172,4 +172,9 @@ describe('identify', () => {
     expect(identify(dev({ productName: 'Something else' }))).toBeNull();
     expect(identify(dev({ vendorId: 0x0483, productId: 0xdf11 }))).toBeNull();
   });
+
+  it('leaves USBGPIB-WCH alone (same VID:PID and product; it updates through wchisp)', () => {
+    expect(identify(dev({ bcd: 0x0011, manufacturerName: 'USBGPIB-WCH', productName: 'USB GPIB adapter', dfuProtocol: 1 })))
+      .toBeNull();
+  });
 });

@@ -10,7 +10,7 @@ USB-C J1 ── VBUS ─► B5819W (D1) ─► +5V = VDD (about 4.7 V) ─► MC
   │ D+/D− ─► ESD (U2 SRV05-4) ─► PC17/PC16 direct (no series R; 10k D+ pull-up inside)
   │ CC1/CC2 ─► 5K1 each to GND (R1/R2)
 CH32X035G8U6 (U1, 48 MHz HSI, no crystal)
-  ├─ DIO1-8 on PA0-PA7 (J3 lane order), controls on PB0/3/4/6/7/8/9/12 ──► GPIB plug J3 (direct, open-drain, no drivers)
+  ├─ DIO1-8 on PA0-PA7 (J3 lane order), controls on PB0/3/4/6/7/8/9/12 ──► GPIB plug J3 (direct, open-drain by pin mode, no drivers)
   ├─ PC3 ► status LED D2 (active high: PC3 ─ D2 ─ 1k ─ GND)
   ├─ SW1 ISP: +5V ─ 4k7 ─ SW1 ─ D+ (ROM bootloader at power-up; the only bootloader)
   └─ PC18/PC19 SDI ─► debug header J4 (GND SWIO SWCLK − − − GND); no debug UART
@@ -75,7 +75,10 @@ Controls scored against the placement with kicad-tools `pinmap.py`; the DIO orde
    on WCH's EVT.
 3. **No crystal.** The X035 has no HSE input; USB runs from the 48 MHz HSI (±0.8 % typ, DS Table 3-9), as on every
    WCH EVT board.
-4. **GPIB lines straight on the pins, open-drain, no pulls or series R.** At VDD ≈ 4.7 V the bus sees 5 V CMOS levels
+4. **GPIB lines straight on the pins, open-drain by pin mode, no pulls or series R.** The X035 has no open-drain
+   output mode (RM 8.3.1.1): firmware drives a line as a push-pull output at 0 and releases it as a floating input
+   (`firmware.md`). The ROM's serial ISP sits on PA2 TX / PA3 RX (EVT reference §5), DIO2 / DIO6 here: while the ROM
+   runs, DIO2 is driven high, so firmware sends IFC and releases the bus before entering it. At VDD ≈ 4.7 V the bus sees 5 V CMOS levels
    (VIH 2.4 V / VIL 1.1 V at 5 V). PA/PB sink 100 mA at VOL ≤ 0.5 V (DS Table 3-14); limits are 40 mA per pin and
    200 mA total (DS Table 3-1). About 1.5 mA per instrument per line, so drive is not the limit on bus size
    (the F103 board's 8 mA pins were).

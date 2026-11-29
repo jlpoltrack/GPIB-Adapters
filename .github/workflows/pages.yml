@@ -1,7 +1,8 @@
 name: Firmware, release and web flasher
 
-# Pushes to main and PRs: build and test both firmwares and the site (CI only).
-# A v* tag: the same, then a GitHub Release with both firmware files and a Pages deploy carrying exactly those files.
+# Pushes to main and PRs: build and test the three firmwares and the site (CI only).
+# A v* tag: the same, then a GitHub Release with the firmware files and a Pages deploy carrying the web flasher's two
+# (USBGPIB-WCH updates through WCH's ROM ISP, which the web flasher doesn't speak: release only).
 on:
   push:
     branches: [main]
@@ -11,6 +12,7 @@ on:
       - 'USBGPIB-STM32/Firmware/**'
       - 'USBGPIB-STM32/bootloader/**'
       - 'LANGPIB-WCH/Firmware/**'
+      - 'USBGPIB-WCH/Firmware/**'
       - 'gpib-core/**'
       - '.gitmodules'
       - '.github/workflows/pages.yml'
@@ -20,6 +22,7 @@ on:
       - 'USBGPIB-STM32/Firmware/**'
       - 'USBGPIB-STM32/bootloader/**'
       - 'LANGPIB-WCH/Firmware/**'
+      - 'USBGPIB-WCH/Firmware/**'
       - 'gpib-core/**'
       - '.gitmodules'
       - '.github/workflows/pages.yml'
@@ -75,14 +78,21 @@ jobs:
           sha256sum -c "$f.sha"
           mkdir -p ~/opt
           tar -xzf "$f" -C ~/opt
-      - name: Build and test # the Makefile finds the toolchain in ~/opt
+      - name: Build and test # the Makefiles find the toolchain in ~/opt
         run: |
           make -C LANGPIB-WCH/Firmware
           make -C LANGPIB-WCH/Firmware test
+          make -C USBGPIB-WCH/Firmware
+          make -C USBGPIB-WCH/Firmware test
       - uses: actions/upload-artifact@v7
         with:
           name: wch
           path: LANGPIB-WCH/Firmware/build/langpib.dfu
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: usbgpib-wch
+          path: USBGPIB-WCH/Firmware/build/usbgpib-wch.bin
           if-no-files-found: error
 
   web:
@@ -146,10 +156,15 @@ jobs:
         with:
           name: release
           path: release
+      - uses: actions/download-artifact@v8 # not in the site: USBGPIB-WCH updates through wchisp
+        with:
+          name: usbgpib-wch
+          path: usbgpib-wch
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cp usbgpib-wch/usbgpib-wch.bin "release/USBGPIB-WCH-$GITHUB_REF_NAME.bin"
           gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "$GITHUB_REF_NAME" --generate-notes
 

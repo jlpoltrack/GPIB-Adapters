@@ -4,7 +4,10 @@
 `sch_build.py`, then `route_board.sh`, which rebuilds the board from the schematic, places, routes, adds silk and GND
 stitching, and renders; re-runnable, KiCad closed). **First route done and clean:** DRC 0 (with the standard
 hole-clearance rules in `USBGPIB-WCH.kicad_dru`), 0 unconnected, parity 0, ERC 0, style_lint 0 (three accepted
-exceptions in `Hardware/style_lint.ignore`). Reviewed once by an independent pass; its must-fix items are in. No firmware.
+exceptions in `Hardware/style_lint.ignore`). Reviewed once by an independent pass; its must-fix items are in.
+**Firmware v0.1 (2026-11-29):** `Firmware/`, gpib-core on the X035 with the USBGPIB-STM32 interface; builds clean
+(31.9 KB flash, 6.9 KB RAM + 6 KB stack), passes the host tests, built and tested in CI; not yet run on a board
+(`docs/firmware.md`: build, wchisp flashing, ROM-ISP entry, bring-up checklist).
 
 **Decisions (owner, 2026-11-29):** USB-C block usbc-y495-srv05 plus a B5819W on VBUS (an exception to the "no VBUS
 diode" rule: non-FT pins back-feed from the bus, and VBUS can exceed the 5.3 V USB limit); no bootloader of our own,
@@ -42,13 +45,24 @@ estimate: 5 assembled $26.51 ($5.30 each), 10 about $27 plus the PCB; `parts_aud
 checked (`led_audit.py`). U1 goes in the CPL at 0° (the toolkit's `^QFN-` +90 on the board's 270°): confirm pin 1
 in JLC's placement preview, as for every order.
 
-**Next:** owner review of the routed board; a Tools-CAD enclosure project (new top and bottom) before ordering. Firmware: a CH32X035 board port of `gpib-core` (USB FS driver, USB_PHY_V33 / UDP_PUE setup, ROM-ISP entry for
-`++dfu` / `!reset` / DFU_DETACH, the DIO tables, LED active high).
+**Next:** order when the owner calls it (routed board reviewed, production files and enclosure done: `Enclosure/`).
+Firmware: bring-up on the first board (`docs/firmware.md` checklist). Note for the circuit: the X035 GPIO has no
+open-drain mode, so the firmware drives GPIB lines open-drain by switching each pin between output-low and input.
+**After bring-up (owner, 2026-11-29): web flasher support.** The flasher (`USBGPIB-STM32/web`) speaks DFU only and
+ignores this board; updates need `wchisp`. Port `wchisp`'s flash sequence (identify, read config, erase, write in its
+XOR-keyed chunks, verify, reset) to WebUSB: DFU_DETACH into the ROM, wait for it to enumerate (4348:55e0 / 1a86:55e0),
+flash. Test against traffic recorded from `wchisp` on the first board. Windows: the ROM device may need WinUSB (Zadig)
+once for WebUSB to open it; check on the first board.
 
 **Open:**
 - C3 sits 0.03 mm from its neighbours' courtyards (legal; review note, left as is).
 - Check on the first board: VDD under load (D1 drop), USB enumeration on HSI across temperature, the back-fed
   unpowered case (VDD level with an instrument on, no USB), SW1 and BOOT_MODE entering the ROM bootloader at VDD = 4.7 V
   (WCH's boards run it at 3.3 V; with SW1 pressed D+ sits near 3.8 V against the host's 15k), inrush with 20u.
+- SDI wire mode on the first board (owner, 2026-11-29): the V407 powers up in 1-wire mode and ignores 2-wire frames
+  until switched over 1-wire (measured; not in its docs: Reference-WCH `programmer-design.md` §2.2). The X035 DS
+  (§1.4.22) lists 2-wire SDI only. Check: a cold-powered board answers 2-wire straight away (WCH-LinkE / RP2350
+  probe); if not, send the V407's 1-wire "select 2-wire" writes on SWIO (PC18) first, and record the result here and
+  in Reference-WCH's `ch32x035.md`.
 - Flashing: `wchisp` (ch32-rs) lists the CH32X035G8U6 (chip ID 86; release v0.3.0, main has the 62K flash fix). Chips
   can arrive read-protected, which fails verify: run `wchisp config reset` first in production (wchisp issue #68).
