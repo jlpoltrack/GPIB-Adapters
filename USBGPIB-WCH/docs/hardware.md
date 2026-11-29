@@ -6,7 +6,7 @@ CH32X035G8U-R0 evaluation board (openwch/ch32x035 `EVT/PUB`).
 ## Block diagram
 
 ```
-USB-C J1 ── VBUS ─► B5819W (D1) ─► +5V = VDD (about 4.7 V) ─► MCU, LED, ISP pull-up
+USB-C J1 ── VBUS ─► 1N5819WS (D1) ─► +5V = VDD (about 4.7 V) ─► MCU, LED, ISP pull-up
   │ D+/D− ─► ESD (U2 SRV05-4) ─► PC17/PC16 direct (no series R; 10k D+ pull-up inside)
   │ CC1/CC2 ─► 5K1 each to GND (R1/R2)
 CH32X035G8U6 (U1, 48 MHz HSI, no crystal)
@@ -63,10 +63,12 @@ Controls scored against the placement with kicad-tools `pinmap.py`; the DIO orde
 
 ## Design decisions
 
-1. **VDD from VBUS through a Schottky (D1, B5819W).** The X035 runs at 2-5.5 V, but only 3.0-5.3 V with USB on
-   (DS Table 3-2), and USB-C VBUS may reach 5.5 V. The pins are not 5 V tolerant (VIN ≤ VDD + 0.3 V, DS Table 3-1):
-   with the adapter unplugged from USB and plugged into a live bus, each instrument's 3k terminations feed VDD through
-   the clamps (about 1.4 mA per line per instrument). D1 keeps that off the host's VBUS. VDD ≈ 4.7 V.
+1. **VDD from VBUS through a Schottky (D1, 1N5819WS, SOD-323).** The X035 runs at 2-5.5 V, but only 3.0-5.3 V with USB on
+   (DS Table 3-2), and USB-C VBUS may reach 5.5 V (vSafe5V): D1's drop keeps VDD ≈ 4.7 V. That is its main job.
+   Minor: no pin is 5 V tolerant (VIN ≤ VDD + 0.3 V, DS Table 3-1), so with VDD unpowered each instrument's 3k
+   terminations feed VDD through the pin clamps (about 1.4 mA per line per instrument, VDD ≈ 3 V). Plugged into a
+   switched-off host, D1 keeps that off its VBUS (most host port switches block it too); unplugged from USB, the bus
+   still half-powers the MCU either way. WCH's EVT also blocks VBUS (CH213, U6; 0 Ω bypass R46 not fitted).
    Bulk: 10u after D1 (C3) and 10u + 100n at VDD (C5, C4); no bulk on VBUS ahead of D1 (C2 dropped at routing, owner
    2026-11-29; the ref stays unused). That is 20u nominal (about 13u under DC bias at 5 V) charged at attach, close
    to USB 2.0's 10 µF attach limit.

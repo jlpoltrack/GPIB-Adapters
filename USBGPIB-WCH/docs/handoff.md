@@ -9,8 +9,9 @@ exceptions in `Hardware/style_lint.ignore`). Reviewed once by an independent pas
 (32.1 KB flash, 6.9 KB RAM + 6 KB stack), passes the host tests, built and tested in CI; not yet run on a board
 (`docs/firmware.md`: build, wchisp flashing, ROM-ISP entry, bring-up checklist).
 
-**Decisions (owner, 2026-11-29):** USB-C block usbc-y495-srv05 plus a B5819W on VBUS (an exception to the "no VBUS
-diode" rule: non-FT pins back-feed from the bus, and VBUS can exceed the 5.3 V USB limit); no bootloader of our own,
+**Decisions (owner, 2026-11-29):** USB-C block usbc-y495-srv05 plus a Schottky on VBUS (an exception to the "no VBUS
+diode" rule: USB-C VBUS can reach 5.5 V, above the X035's 5.3 V USB limit; it also stops the bus back-feeding a
+switched-off host through the non-5 V-tolerant pins); no bootloader of our own,
 one button (SW1: ROM ISP via D+; firmware also enters the ROM by BOOT_MODE + soft reset); 1x7 debug header with pin 4
 open; one green status LED, active high (PC3 ─ D2 ─ 1k ─ GND); the USBGPIB-STM32 GPIB plug with the 100k ATN
 pull-down. QFN-28 package, VDD straight from 5 V. At routing: no debug UART, no VBUS bulk cap (C2 dropped), U1
@@ -36,7 +37,7 @@ at the STM32 case's button spot (no long stub on D+). 2 layers, all parts on top
   along the top edge into J4 from below: B.Cu stays solid between U1's EP vias and the decaps.
 - J4 pin labels on the top silk (G D C ... G); board title on the back between the two bottom via rows.
 
-**Parts:** U1 CH32X035G8U6 C7437027 (extended), J1 Y495 C52209111 (extended), U2 SRV05-4 C85364, D1 B5819W C8598,
+**Parts:** U1 CH32X035G8U6 C7437027 (extended), J1 Y495 C52209111 (extended), U2 SRV05-4 C85364, D1 1N5819WS C191023 (SOD-323, hand-solder pads; was B5819W SOD-123, swapped for size 2026-11-29),
 D2 KT-0805G C2297, SW1 TS-1088 C720477; passives basic, caps 25 V+ (2 x 10u C96446: after D1, at VDD). Extended
 types: 2. J3 (GPIB plug) and J4 (header) DNP, hand-soldered.
 
