@@ -21,7 +21,7 @@ CH32X035G8U6 (U1, 48 MHz HSI, no crystal)
 | Pin | Name | Net | GPIB pin | Notes |
 |---|---|---|---|---|
 | 1 | PC15/CC2 | spare | | PD PHY pin; CC uses external Rd |
-| 2 | VDD | +5V | | 100n (C3); 10u (C2) at D1 |
+| 2 | VDD | +5V | | 100n + 10u (C4, C5); 10u (C3) at D1 |
 | 3 | PC0 | spare | | |
 | 4 | PC3 | spare | | |
 | 5–12 | PA0–PA7 | DIO1–DIO8 | 1–4, 13–16 | bit order: a byte is one GPIOA read / one BSHR write |
@@ -51,6 +51,9 @@ The map is the schematic's first cut; it gets re-scored against the placement be
    (DS Table 3-2), and USB-C VBUS may reach 5.5 V. The pins are not 5 V tolerant (VIN ≤ VDD + 0.3 V, DS Table 3-1):
    with the adapter unplugged from USB and plugged into a live bus, each instrument's 3k terminations feed VDD through
    the clamps (about 1.4 mA per line per instrument). D1 keeps that off the host's VBUS. VDD ≈ 4.7 V.
+   Bulk: 10u on VBUS ahead of D1 (C2), 10u after it (C3), 10u + 100n at VDD (C5, C4) (owner, 2026-11-29). That is 30u
+   nominal (about 20u under DC bias at 5 V) charged at attach, above USB 2.0's 10 µF attach limit; hosts tolerate it
+   in practice. If a hub or host trips on inrush, C2 is the one to drop.
 2. **USB at 5 V needs two register settings** (RM AFIO_CTLR): `USB_PHY_V33 = 0` (the PHY's buck limits its swing to
    ≈ 3.3 V) and `UDP_PUE = 10b` (10 kΩ internal D+ pull-up for VDD = 5 V). No external pull-up or series resistors, as
    on WCH's EVT.

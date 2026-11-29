@@ -10,7 +10,8 @@ one button (SW1: ROM ISP via D+; firmware also enters the ROM by BOOT_MODE + sof
 USBGPIB-STM32 GPIB plug with the 100k ATN pull-down. QFN-28 package, VDD straight from 5 V.
 
 **Parts:** U1 CH32X035G8U6 C7437027 (extended, 7.5k in stock 2026-11-29), J1 Y495 C52209111 (extended), U2 SRV05-4
-C85364, D1 B5819W C8598, D2 KT-0805G C2297, SW1 TS-1088 C720477; passives basic, caps 25 V+. Extended types: 2.
+C85364, D1 B5819W C8598, D2 KT-0805G C2297, SW1 TS-1088 C720477; passives basic, caps 25 V+ (3 x 10u C96446: VBUS,
+after D1, at VDD). Extended types: 2.
 Cost estimate (live JLC prices, 2026-11-29): parts about $1.00 per board, 5 assembled about $26.60 with the PCB
 priced as USBGPIB-STM32's (that board: $29.69); the second extended fee ($3.09) takes most of the saving at 5.
 J3 (GPIB plug) and J4 (header) DNP, hand-soldered. Footprint: stock `QFN-28-1EP_4x4mm_P0.4mm_EP2.4x2.4mm` (DS: EP 2.7 ±0.2).
