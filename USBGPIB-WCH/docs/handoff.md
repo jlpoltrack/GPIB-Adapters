@@ -37,13 +37,16 @@ at the STM32 case's button spot (no long stub on D+). 2 layers, all parts on top
 D2 KT-0805G C2297, SW1 TS-1088 C720477; passives basic, caps 25 V+ (2 x 10u C96446: after D1, at VDD). Extended
 types: 2. J3 (GPIB plug) and J4 (header) DNP, hand-soldered.
 
-**Next:** owner review of the routed board; then the production files and a Tools-CAD enclosure project (new top and
-bottom). Firmware: a CH32X035 board port of `gpib-core` (USB FS driver, USB_PHY_V33 / UDP_PUE setup, ROM-ISP entry for
+**Production (2026-11-29):** `Hardware/production/` generated (`production.sh`; zip `USBGPIB-WCH_1.0.zip`). Live JLC
+estimate: 5 assembled $26.51 ($5.30 each), 10 about $27 plus the PCB; `parts_audit.py` all parts OK; LED polarity
+checked (`led_audit.py`). U1 goes in the CPL at 0° (the toolkit's `^QFN-` +90 on the board's 270°): confirm pin 1
+in JLC's placement preview, as for every order.
+
+**Next:** owner review of the routed board; a Tools-CAD enclosure project (new top and bottom) before ordering. Firmware: a CH32X035 board port of `gpib-core` (USB FS driver, USB_PHY_V33 / UDP_PUE setup, ROM-ISP entry for
 `++dfu` / `!reset` / DFU_DETACH, the DIO tables, LED active high).
 
-**Open (review suggestions not taken yet):**
-- Three unfilled F.Cu pockets between NRFD / NDAC / IFC / SRQ above J3 could take a GND via each (copper rule 8b).
-- The GND strip between D+ and D- is tied at U2's via only; a second via at its west end would tie it there too.
+**Open:**
+- C3 sits 0.03 mm from its neighbours' courtyards (legal; review note, left as is).
 - Check on the first board: VDD under load (D1 drop), USB enumeration on HSI across temperature, the back-fed
   unpowered case (VDD level with an instrument on, no USB), SW1 and BOOT_MODE entering the ROM bootloader at VDD = 4.7 V
   (WCH's boards run it at 3.3 V; with SW1 pressed D+ sits near 3.8 V against the host's 15k), inrush with 20u.
