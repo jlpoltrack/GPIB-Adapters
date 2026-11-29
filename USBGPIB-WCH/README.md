@@ -8,3 +8,4 @@ through a Schottky, so it drives the GPIB lines at 5 V logic with no drivers. It
 
 - Hardware and pin map: [docs/hardware.md](docs/hardware.md)
 - State and next steps: [docs/handoff.md](docs/handoff.md)
+- 3D-printed snap-fit case (3MF to print, STEP for CAD; not printed yet): [Enclosure/](Enclosure/README.md)

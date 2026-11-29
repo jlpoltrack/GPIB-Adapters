@@ -14,6 +14,7 @@ routing-variants/
 # Enclosure: cad-tools regenerates these; only the 3MF, STEP and overview are kept
 Enclosure/*.stl
 Enclosure/fit-test/
+Enclosure/fit-test-back/
 Enclosure/renders/*
 !Enclosure/renders/overview.png
 __pycache__/
