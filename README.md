@@ -7,6 +7,7 @@ GPIB (IEEE-488) adapters that plug straight into an instrument's GPIB socket.
 | [gpib-core](gpib-core) | Shared, board-independent firmware (descended from xyphro's UsbGpib) |
 | [LANGPIB-WCH](LANGPIB-WCH) | GPIB to Ethernet/USB on the WCH CH32V407 (on-chip PHY), USB-powered |
 | [USBGPIB-STM32](USBGPIB-STM32) | USB to GPIB on an STM32F1: USBTMC and Prologix-compatible serial |
+| [USBGPIB-WCH](USBGPIB-WCH) | USB to GPIB on the WCH CH32X035, running at 5 V (schematic stage) |
 
 ## Build
 

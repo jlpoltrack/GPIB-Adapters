@@ -1,0 +1,69 @@
+# Hardware
+
+Schematic: `Hardware/USBGPIB-WCH.pdf`. Sources: CH32X035 datasheet V2.3 (DS) and reference manual V2.0 (RM), WCH's
+CH32X035G8U-R0 evaluation board (openwch/ch32x035 `EVT/PUB`).
+
+## Block diagram
+
+```
+USB-C J1 ── VBUS ─► B5819W (D1) ─► +5V = VDD (about 4.7 V) ─► MCU, LED, ISP pull-up
+  │ D+/D− ─► ESD (U2 SRV05-4) ─► PC17/PC16 direct (no series R; 10k D+ pull-up inside)
+  │ CC1/CC2 ─► 5K1 each to GND (R1/R2)
+CH32X035G8U6 (U1, 48 MHz HSI, no crystal)
+  ├─ DIO1-8 on PA0-PA7, controls on PB0/3/4/1-5/6/7/8/9 ──► GPIB plug J3 (direct, open-drain, no drivers)
+  ├─ PB12 ► status LED D2 (active low, 1k from +5V)   ├─ PC0 ◄ SW1 DFU to GND
+  ├─ SW2 ISP: +5V ─ 4k7 ─ SW2 ─ D+ (ROM bootloader at power-up)
+  └─ PC18/PC19 SDI + PB10/PB11 USART1 ─► debug header J4 (GND SWIO SWCLK − RX TX GND)
+```
+
+## Pin map (QFN-28)
+
+| Pin | Name | Net | GPIB pin | Notes |
+|---|---|---|---|---|
+| 1 | PC15/CC2 | spare | | PD PHY pin; CC uses external Rd |
+| 2 | VDD | +5V | | 100n (C3); 10u (C2) at D1 |
+| 3 | PC0 | DFU_N | | SW1 to GND, internal pull-up |
+| 4 | PC3 | spare | | |
+| 5–12 | PA0–PA7 | DIO1–DIO8 | 1–4, 13–16 | bit order: a byte is one GPIOA read / one BSHR write |
+| 13 | PB0 | EOI | 5 | |
+| 14 | PB3 | DAV | 6 | |
+| 15 | PB4 | NRFD | 7 | |
+| 16 | PB1/PB5 | SRQ | 10 | bonded pair inside the G8U6 (DS note 5): input only; SRQ is only read |
+| 17 | PB6 | NDAC | 8 | |
+| 18 | PB7 | IFC | 9 | |
+| 19 | PB8 | ATN | 11 | 100k (R5) to GND: `phy_connected()` |
+| 20 | PB9 | REN | 17 | |
+| 21 | PB10 | UART_TX | | USART1 TX, J4 pin 6 |
+| 22 | PB11 | UART_RX | | USART1 RX, J4 pin 5 |
+| 23 | PB12 | LED_N | | sinks the LED current (about 2 mA) |
+| 24 | PC19 | SWCLK | | SDI DCK, J4 pin 3 |
+| 25 | PC18 | SWIO | | SDI DIO, J4 pin 2 |
+| 26 | PC16/UDM | USB_DM | | bonded to PC11 inside (DS note 4) |
+| 27 | PC17/UDP | USB_DP | | bonded to PC10; high at power-up = ROM bootloader (DS note 8) |
+| 28 | PC14/CC1 | spare | | |
+| EP (29) | GND | GND | | the package's only ground |
+
+The map is the schematic's first cut; it gets re-scored against the placement before routing.
+
+## Design decisions
+
+1. **VDD from VBUS through a Schottky (D1, B5819W).** The X035 runs at 2-5.5 V, but only 3.0-5.3 V with USB on
+   (DS Table 3-2), and USB-C VBUS may reach 5.5 V. The pins are not 5 V tolerant (VIN ≤ VDD + 0.3 V, DS Table 3-1):
+   with the adapter unplugged from USB and plugged into a live bus, each instrument's 3k terminations feed VDD through
+   the clamps (about 1.4 mA per line per instrument). D1 keeps that off the host's VBUS. VDD ≈ 4.7 V.
+2. **USB at 5 V needs two register settings** (RM AFIO_CTLR): `USB_PHY_V33 = 0` (the PHY's buck limits its swing to
+   ≈ 3.3 V) and `UDP_PUE = 10b` (10 kΩ internal D+ pull-up for VDD = 5 V). No external pull-up or series resistors, as
+   on WCH's EVT.
+3. **No crystal.** The X035 has no HSE input; USB runs from the 48 MHz HSI (±0.8 % typ, DS Table 3-9), as on every
+   WCH EVT board.
+4. **GPIB lines straight on the pins, open-drain, no pulls or series R.** At VDD ≈ 4.7 V the bus sees 5 V CMOS levels
+   (VIH 2.4 V / VIL 1.1 V at 5 V). PA/PB sink 100 mA at VOL ≤ 0.5 V (DS Table 3-14); limits are 40 mA per pin and
+   200 mA total (DS Table 3-1). About 1.5 mA per instrument per line, so drive is not the limit on bus size
+   (the F103 board's 8 mA pins were).
+5. **Two buttons.** SW1 (PC0) is read by our DFU bootloader at reset. SW2 pulls D+ to +5V through 4k7 when pressed at
+   power-up, which starts WCH's ROM USB/UART bootloader (recovery without a probe). Pressed while running, it disturbs USB.
+6. **Type-C sink Rd on the board (R1/R2 5k1).** The PD PHY's own pull-downs need firmware, so without external Rd a
+   Type-C source never turns VBUS on. PC14/PC15 stay free.
+7. **No reset pin on QFN-28.** J4 keeps LANGPIB-WCH's 1x7 order with pin 4 (NRST) open, so the same probe cable fits;
+   recovery is SDI or SW2.
+8. **ATN 100k pull-down (R5)** as on the other boards: with no instrument, ATN reads low.
