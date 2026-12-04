@@ -129,7 +129,7 @@ export function parseWchDfu(file: Uint8Array): WchImage {
   return { payload, version: `${(bcd >> 8).toString(16)}.${((bcd >> 4) & 0xf).toString(16)}` };
 }
 
-/** The firmware's own version from its `++ver` string, e.g. "0.3", or null. */
+/** The firmware's own version from its `++ver` string, e.g. "0.3.0", or null. */
 export function imageVersion(image: Uint8Array, board: Board): string | null {
   const prefix = new TextEncoder().encode(BOARDS[board].verPrefix);
   outer: for (let i = 0; i + prefix.length < image.length; i++) {

@@ -86,7 +86,8 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
   committing.
 - **Firmware versions follow the family release tag `vX.Y.Z`: `APP_FW_VERSION` "X.Y.Z" (`++ver`, web page) and
   `APP_USB_BCD` 0xXY0 on every board; bump all three boards together.** Keep bcdDevice's low nibble free: it carries
-  `usb_mode`, so Z appears only in the string. Reason: owner (2026-11-29; X.Y.Z everywhere 2026-12-03); nothing (web
+  `usb_mode`, so Z appears only in the string; the web flasher reads it from the image (`web/src/adapters.ts`
+  `imageVersion`, its tests check the format). Reason: owner (2026-11-29; X.Y.Z everywhere 2026-12-03); nothing (web
   flasher, dapboot, tools) compares versions.
 - **gpib-core: a write that may meet a slow listener uses `GPIB_BYTE_TMO` (timeout per accepted byte), never
   `GPIB_SOFT_TMO`.** Reason: SOFT_TMO is read-only; on a write its timeout would end the job early as if done
