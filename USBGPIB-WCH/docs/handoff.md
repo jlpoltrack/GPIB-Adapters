@@ -50,8 +50,8 @@ hand-solder pads), D2 KT-0805G C2297; passives basic, caps 25 V+ (10u C96446 at 
 header), J3 (GPIB plug) and J4 (debug header) DNP, hand-soldered.
 
 **Production (2026-12-04):** `Hardware/production/` generated (`production.sh`; zip `USBGPIB-WCH_1.1.zip`);
-`parts_audit.py` all parts OK; LED polarity checked (`led_audit.py`). Not re-quoted at JLC (V1.0: 5 assembled
-$26.51). U1 goes in the CPL at 0° (the toolkit's `^QFN-` +90 on the board's 270°): confirm pin 1 in JLC's placement
+`parts_audit.py` all parts OK; LED polarity checked (`led_audit.py`). `jlc_cost.py` (live parts, fees as JLC
+quoted): 5 boards $24.80, 10 boards $28.55 ($2.86 each; V1.0 quoted 5 at $26.51). U1 goes in the CPL at 0° (the toolkit's `^QFN-` +90 on the board's 270°): confirm pin 1 in JLC's placement
 preview, as for every order.
 
 **Next:** enclosure: SW1's flex tab goes (Tools-CAD `projects/USBGPIB-WCH/`); then order when the owner calls it.
