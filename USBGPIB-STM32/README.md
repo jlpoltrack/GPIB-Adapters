@@ -82,8 +82,9 @@ Without dfu-util: open <https://jlpoltrack.github.io/GPIB-Adapters/> in Chrome o
 pick the adapter. The page also updates LANGPIB-WCH; it finds which adapter is plugged in and writes the latest
 release. Without an instrument on the bus, hold SW1 while plugging in first.
 
-Releases: push a tag `vX.Y` on main. The workflow (`.github/workflows/pages.yml`) builds and tests both firmwares,
-creates the GitHub Release with `USBGPIB-STM32-vX.Y.bin` and `LANGPIB-WCH-vX.Y.dfu`, and deploys the web page with
+Releases: set `APP_FW_VERSION` in every board's `app_config.h`, then push a tag `vX.Y.Z` on main. The workflow
+(`.github/workflows/pages.yml`) builds and tests the firmwares, creates the GitHub Release with
+`USBGPIB-STM32-vX.Y.Z.bin`, `LANGPIB-WCH-vX.Y.Z.dfu` and `USBGPIB-WCH-vX.Y.Z.bin`, and deploys the web page with
 those files (when the repo variable `PAGES_ENABLED` is `true`). Pushes and PRs only build and test.
 
 ## Use

@@ -24,7 +24,8 @@ Flashing and setup are in each board's README and `docs/firmware.md`.
 
 ## Releases
 
-Firmware versions follow the release tag: v0.3.0 is firmware 0.3 on every board (bcdDevice 0x003x).
+Firmware versions follow the release tag: v0.3.0 reports 0.3.0 on every board (`++ver`, web page); the USB
+bcdDevice holds only 0.3 (0x003x).
 
 **v0.3.0**
 - Prologix: writes to a slow listener (plotters) time out per byte, not after 10 s for the whole line; stopping

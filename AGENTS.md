@@ -84,9 +84,10 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
 - **Parallel sessions share this working tree and its index: leave nothing staged.** Reason: a `git submodule add`
   staged by one session went into another session's unrelated commit (5d6c22a, 2026-11-29); stage only when
   committing.
-- **Firmware versions follow the family release tag: v0.3.0 is 0.3 on every board (`APP_USB_BCD` 0x0030, the
-  `++ver` string).** Keep bcdDevice's low nibble free: it carries `usb_mode`. Reason: owner (2026-11-29); USBGPIB-STM32
-  went from 3.0 down to 0.3, which is safe because nothing (web flasher, dapboot, tools) compares versions.
+- **Firmware versions follow the family release tag `vX.Y.Z`: `APP_FW_VERSION` "X.Y.Z" (`++ver`, web page) and
+  `APP_USB_BCD` 0xXY0 on every board; bump all three boards together.** Keep bcdDevice's low nibble free: it carries
+  `usb_mode`, so Z appears only in the string. Reason: owner (2026-11-29; X.Y.Z everywhere 2026-12-03); nothing (web
+  flasher, dapboot, tools) compares versions.
 - **gpib-core: a write that may meet a slow listener uses `GPIB_BYTE_TMO` (timeout per accepted byte), never
   `GPIB_SOFT_TMO`.** Reason: SOFT_TMO is read-only; on a write its timeout would end the job early as if done
   (Prologix plotter writes timed out after 10 s for the whole line before v0.3.0).

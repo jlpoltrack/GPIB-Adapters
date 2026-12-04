@@ -3,7 +3,8 @@
 
 /* USBGPIB-STM32 identity for gpib-core */
 
-#define APP_PROLOGIX_VERSION "USBGPIB-STM32 version 0.3 (Prologix GPIB-USB compatible)"
+#define APP_FW_VERSION       "0.3.0" /* the release tag without "v"; APP_USB_BCD holds only X.Y */
+#define APP_PROLOGIX_VERSION "USBGPIB-STM32 version " APP_FW_VERSION " (Prologix GPIB-USB compatible)"
 
 /* WARNING: 1209:0001 is the pid.codes test PID, for private testing only. It is not unique and must not ship on
  * boards that are distributed: register a PID at pid.codes and put it here. */
