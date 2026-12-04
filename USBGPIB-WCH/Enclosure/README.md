@@ -10,10 +10,10 @@ plug, window, screws and print settings) on the 7 mm shorter board, so both halv
 | `bottom.3mf`, `top.3mf` | **slice these**: already in print orientation (bottom floor-down, top roof-down) |
 | `*.step` | CAD, in assembly position |
 
-- **SW1** (ROM bootloader button): a flexure tab in the roof with a stem down to the switch; press the dimple.
 - **D2** (status LED): seen through a 2.2 mm hole in the roof, at the end of a light tube.
 - **J1** (USB-C): 13 x 7.2 mm pocket in the right wall; a brace in the top half holds the receptacle.
-- **J4** (debug header, not fitted): no opening; take the top off to reach it.
+- **J2** (ISP jumper header) and **J4** (debug header), not fitted: no openings; take the top off to reach them. A
+  running adapter enters the bootloader over USB, so J2 is only for recovery.
 
 ## Print settings (Prusa, PETG, 0.4 mm nozzle)
 | Setting | Value | Why |
@@ -35,4 +35,4 @@ plug, window, screws and print settings) on the 7 mm shorter board, so both halv
 
 ## Fit test
 Before the full print, the generator can write two cut-down test pieces (`fit-test/`: USB-C corner, right snap and
-screw boss; `fit-test-back/`: LED tube, button tab, back snap), each with a `README.md` checklist.
+screw boss; `fit-test-back/`: LED tube, back snap), each with a `README.md` checklist.

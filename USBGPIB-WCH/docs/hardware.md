@@ -7,12 +7,12 @@ CH32X035G8U-R0 evaluation board (openwch/ch32x035 `EVT/PUB`).
 
 ```
 USB-C J1 ── VBUS ─► 1N5819WS (D1) ─► +5V = VDD (about 4.7 V) ─► MCU, LED, ISP pull-up
-  │ D+/D− ─► ESD (U2 SRV05-4) ─► PC17/PC16 direct (no series R; 10k D+ pull-up inside)
+  │ D+/D− ─► PC17/PC16 direct (no ESD array, no series R; 10k D+ pull-up inside)
   │ CC1/CC2 ─► 5K1 each to GND (R1/R2)
 CH32X035G8U6 (U1, 48 MHz HSI, no crystal)
   ├─ DIO1-8 on PA0-PA7 (J3 lane order), controls on PB0/3/4/6/7/8/9/12 ──► GPIB plug J3 (direct, open-drain by pin mode, no drivers)
   ├─ PC3 ► status LED D2 (active high: PC3 ─ D2 ─ 1k ─ GND)
-  ├─ SW1 ISP: +5V ─ 4k7 ─ SW1 ─ D+ (ROM bootloader at power-up; the only bootloader)
+  ├─ J2 ISP jumper: +5V ─ 4k7 ─ J2 ─ D+ (fitted at power-up = ROM bootloader; the only bootloader)
   └─ PC18/PC19 SDI ─► debug header J4 (GND SWIO SWCLK − − − GND); no debug UART
 ```
 
@@ -21,7 +21,7 @@ CH32X035G8U6 (U1, 48 MHz HSI, no crystal)
 | Pin | Name | Net | GPIB pin | Notes |
 |---|---|---|---|---|
 | 1 | PC15/CC2 | spare | | PD PHY pin; CC uses external Rd |
-| 2 | VDD | +5V | | 100n + 10u (C4, C5); 10u (C3) at D1 |
+| 2 | VDD | +5V | | 100n + 10u (C1, C2), the board's only caps |
 | 3 | PC0 | spare | | |
 | 4 | PC3 | LED | | high = on, sources about 2.5 mA through D2 and R4 to GND (owner: GND is free in the pour); D2 sits straight above |
 | 5 | PA0 | DIO1 | 1 | DIO in J3's lane order (back / front row alternating): one GPIOA read / BSHR write |
@@ -51,7 +51,7 @@ CH32X035G8U6 (U1, 48 MHz HSI, no crystal)
 | EP (29) | GND | GND | | the package's only ground |
 
 Controls scored against the placement with kicad-tools `pinmap.py`; the DIO order set by the routing plan
-(2026-11-29). The MCU turns so USB faces the ESD chip, which puts SDI (fixed on PC18/PC19) on the east side too.
+(2026-11-29). The MCU turns so USB faces J1, which puts SDI (fixed on PC18/PC19) on the east side too.
 - **DIO:** the lanes wrap round U1's north-west corner in pin order (PA0 outermost), and J3 alternates back and front
   row (DIO1, DIO5, DIO2, ...). Giving PA0-PA7 that order puts all 16 GPIB lines on F.Cu with no crossings; only the
   five front-row lanes drop to B.Cu just above J3, to pass between the back-row pads (as USBGPIB-STM32).
@@ -69,9 +69,8 @@ Controls scored against the placement with kicad-tools `pinmap.py`; the DIO orde
    terminations feed VDD through the pin clamps (about 1.4 mA per line per instrument, VDD ≈ 3 V). Plugged into a
    switched-off host, D1 keeps that off its VBUS (most host port switches block it too); unplugged from USB, the bus
    still half-powers the MCU either way. WCH's EVT also blocks VBUS (CH213, U6; 0 Ω bypass R46 not fitted).
-   Bulk: 10u after D1 (C3) and 10u + 100n at VDD (C5, C4); no bulk on VBUS ahead of D1 (C2 dropped at routing, owner
-   2026-11-29; the ref stays unused). That is 20u nominal (about 13u under DC bias at 5 V) charged at attach, close
-   to USB 2.0's 10 µF attach limit.
+   Bulk: only 10u + 100n at VDD (C2, C1); none on VBUS or after D1 (owner, cost: 2026-12-04). About 7u under DC bias
+   at 5 V, inside USB 2.0's 10 µF attach limit.
 2. **USB at 5 V needs two register settings** (RM AFIO_CTLR): `USB_PHY_V33 = 0` (the PHY's buck limits its swing to
    ≈ 3.3 V) and `UDP_PUE = 10b` (10 kΩ internal D+ pull-up for VDD = 5 V). No external pull-up or series resistors, as
    on WCH's EVT.
@@ -84,15 +83,19 @@ Controls scored against the placement with kicad-tools `pinmap.py`; the DIO orde
    (VIH 2.4 V / VIL 1.1 V at 5 V). PA/PB sink 100 mA at VOL ≤ 0.5 V (DS Table 3-14); limits are 40 mA per pin and
    200 mA total (DS Table 3-1). About 1.5 mA per instrument per line, so drive is not the limit on bus size
    (the F103 board's 8 mA pins were).
-5. **No bootloader of our own: WCH's ROM USB/UART ISP is the only one** (owner, 2026-11-29). SW1 pulls D+ to +5V
-   through 4k7; held while plugging in, it starts the ROM bootloader. Firmware enters it too (`++dfu`, `!reset`, DFU_DETACH):
+5. **No bootloader of our own: WCH's ROM USB/UART ISP is the only one** (owner, 2026-11-29). A jumper on J2
+   (1x2 2.54 mm header, hand-fitted; replaced a button for cost, owner 2026-12-04) pulls D+ to +5V through 4k7;
+   fitted while plugging in, it starts the ROM bootloader. Remove it to run the app. Firmware enters it too (`++dfu`, `!reset`, DFU_DETACH):
    write KEY1 / KEY2 (0x45670123, 0xCDEF89AB) to `FLASH_BOOT_MODEKEYR`, set `FLASH_STATR.BOOT_MODE`, software reset
    (RM §20.3). The ROM can't be overwritten, so a failed update is retried, never bricked; the app gets the whole 62 KB.
-   Updates need WCH's ISP protocol (WCHISPTool or `wchisp`), not standard DFU. Pressing SW1 while running disturbs USB.
+   Updates need WCH's ISP protocol (WCHISPTool or `wchisp`), not standard DFU. Fitting the jumper while running disturbs USB.
 6. **Type-C sink Rd on the board (R1/R2 5k1).** The PD PHY's own pull-downs need firmware, so without external Rd a
    Type-C source never turns VBUS on. PC14/PC15 stay free.
 7. **No reset pin on QFN-28.** J4 keeps LANGPIB-WCH's 1x7 order with pin 4 (NRST) open, so the same probe cable fits;
-   recovery is SDI or SW1.
+   recovery is SDI or the J2 jumper.
 8. **ATN 100k pull-down (R5)** as on the other boards: with no instrument, ATN reads low.
 9. **U1 EP ground through five vias** on a paste-free cross (kicad-tools `QFN-28-..._ViaCross` footprint: the stock
    paste windows cover the whole EP, so any via there would wick paste). Paste 44 % of the EP.
+10. **No USB ESD array** (owner, cost: 2026-12-04; V1.0 had an SRV05-4 and its 100n). D+ / D- and VBUS rely on the
+    MCU's own pin protection and D1. J2 sits where the array was, its D+ pin 1.5 mm above the D+ line (a short stub,
+    harmless at 12 Mbit/s).

@@ -44,14 +44,15 @@ never bricked. Updates use [wchisp](https://github.com/ch32-rs/wchisp) (CH32X035
 flash as 64 KB, main has the 62 KB fix) or WCH's WCHISPTool; not dfu-util.
 
 1. Enter the ROM ISP, either way:
-   - hold SW1 while plugging the adapter in (D+ high at power-up, DS note 8), or
+   - fit a jumper on J2 (ISP) and plug the adapter in (D+ high at power-up, DS note 8); take it off once the ROM has
+     enumerated (it only counts at power-up; left on, it loads D+ and the next power-up enters the ROM again), or
    - from a running adapter: `++dfu` on the serial port, `!reset` on USBTMC, or a DFU_DETACH
      (`dfu-util -e -d 1209:0001`). The adapter sends IFC (no device stays addressed), releases every GPIB line,
      detaches from USB, waits 500 ms, writes the BOOT keys (`FLASH_BOOT_MODEKEYR`), sets `FLASH_STATR.BOOT_MODE`
      and resets (RM 20.3.4, 20.3.10).
    The ROM enumerates as WCH's ISP device (4348:55e0 or 1a86:55e0). **While the ROM runs, its serial ISP drives PA2
    (TX, DIO2) push-pull high and reads PA3 (RX, DIO6)** (EVT reference §5); the circuit can't avoid it (PA0-PA7 are
-   all DIO). Hence the IFC first. Entry by SW1 at power-up is safe: no controller has addressed anyone.
+   all DIO). Hence the IFC first. Entry by the J2 jumper at power-up is safe: no controller has addressed anyone.
 2. A new chip may arrive read-protected, and then fails at verify: run `wchisp config reset` once first (wchisp
    issue #68). In production, always run it before the first flash.
 3. `wchisp flash USBGPIB-WCH/Firmware/build/usbgpib-wch.bin` (erases, programs, verifies, resets into the app).
@@ -98,12 +99,13 @@ SDI (J4: SWIO PC18, SWCLK PC19) stays enabled for a WCH-LinkE (`wlink`), which a
 Nothing below has run on silicon yet; in order:
 
 1. **Power:** VBUS and VDD with the adapter idle and with USB enumerated (D1 drop: expect VDD ≈ 4.7 V, within the
-   3.0-5.3 V USB range). Inrush with 20 µF at attach.
+   3.0-5.3 V USB range). Inrush with 10 µF at attach.
 2. **SDI wire mode:** on a cold-powered board, check the probe (WCH-LinkE or the RP2350 probe) gets 2-wire answers
    straight away. The CH32V407 powers up in 1-wire mode (measured, not in WCH's docs); the X035 DS §1.4.22 lists
    2-wire only, but if it ignores 2-wire, send the 1-wire "select 2-wire" writes on SWIO (PC18) first.
-3. **Flash:** hold SW1 and plug in; `wchisp info` must see the chip at VDD ≈ 4.7 V (WCH's boards run the ROM at
-   3.3 V; with SW1 pressed D+ sits near 3.8 V against the host's 15k). Then `wchisp config reset`, `wchisp flash`.
+3. **Flash:** jumper on J2, plug in; `wchisp info` must see the chip at VDD ≈ 4.7 V (WCH's boards run the ROM at
+   3.3 V; with the jumper on, D+ sits near 3.8 V against the host's 15k). Check whether the ROM also enumerates with
+   the jumper left on, and that the app does once it's off. Then `wchisp config reset`, `wchisp flash`.
 4. **Boot:** the LED blinks 250/500 ms with no GPIB cable (`LED_NO_BUS`); the adapter stays off USB until an
    instrument is found (as USBGPIB-STM32).
 5. **GPIB:** with an instrument, check each line low and released on a scope (open-drain by mode: falling edges
