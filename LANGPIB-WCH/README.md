@@ -20,7 +20,7 @@ unverified is listed in [docs/firmware.md](docs/firmware.md) "Still to verify".
 - **GPIB plug (J3) and debug header (J4)** are hand-soldered. J4 (1x7, 2.54 mm): GND, SWIO, SWCLK, NRST, RX, TX, GND,
   the RP2350-Zero probe's order.
 - **DFU:** hold SW1 (top left) while plugging in USB for the bootloader (the LQFP-64 has no BOOT pins).
-- **Enclosure:** `Enclosure/` (cad-tools `projects/LANGPIB-WCH/`): two snap halves, GPIB plug screws in the bottom; button
+- **Enclosure:** `Enclosure/` (cad-tools `projects/LANGPIB-WCH/`): two snap halves, no screws (the GPIB plug's feet, threaded or soldered board-lock prongs, sit in pockets in the bottom's columns); button
   through a flex tab in the lid, status LED through a window in the left wall.
 - **Firmware pin map:** DIO1-8 on PB13 / PB15 / PB10 / PB9 / PB12 / PB14 / PB11 / PB8 (one GPIOB read and a 256-entry
   table), REN PA15, EOI PC10, DAV PC11, NRFD PC12, NDAC PD2, IFC PB3, SRQ PB4, ATN PB5 (all 5 V tolerant), DFU PD8,
