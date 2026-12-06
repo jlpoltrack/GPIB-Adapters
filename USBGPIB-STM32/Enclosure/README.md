@@ -7,6 +7,7 @@ Snap-fit dongle case. **Not printed yet.**
 | File | Use |
 |---|---|
 | `bottom.3mf`, `top.3mf` | **slice these**: already in print orientation (bottom floor-down, top roof-down) |
+| `*.stl` | the same parts as STL, in print orientation |
 | `*.step` | CAD, in assembly position |
 
 ## Print settings (Prusa, PETG, 0.4 mm nozzle)

@@ -11,8 +11,7 @@ routing-variants/
 # macOS
 .DS_Store
 
-# Enclosure: cad-tools regenerates these; only the 3MF, STEP and overview are kept
-Enclosure/*.stl
+# Enclosure: cad-tools regenerates these; the 3MF, STEP, STL and overview are kept
 Enclosure/fit-test/
 Enclosure/renders/*
 !Enclosure/renders/overview.png
