@@ -23,17 +23,18 @@ interface link).
 
 ## 2. Board test with an instrument attached
 
-c48f027 ran on board 1 with no instrument only (calls held, timeouts, names, error codes); the interrupt channel has
-run only against `vxi11_host`. Still to run:
+Done on board 1 with an Agilent 66332A at GPIB 5 (8d8b97e, 2026-12-07): `vxi11_check.py <ip> --board --srq-cmd
+"*CLS;*ESE 1;*SRE 32;*OPC"` all passed (SRQ events at enable and on the edge, stb 0x60), and `inst0`, `gpib0,5`,
+`inst0,5`, `hpib7,5` all reach it. Still to run:
 
-- `gpib-core/tools/vxi11_check.py <ip> --board` (HP 3456A: `--expect '^[+-][0-9.]+E[+-][0-9]'`).
+- `vxi11_check.py --board` with the HP 3456A (`--expect '^[+-][0-9.]+E[+-][0-9]'`, `--srq-cmd SM004`), a non-488.2
+  instrument.
 - Power up with the instrument off, start a VXI-11 call, switch the instrument on: the call goes through once the
   search ends (or times out with 15 first).
-- `inst0,<addr>` and a `net vxi` name against the real instrument; the web page's start-up ID setting (`off`, then
+- A `net vxi` name against the real instrument; the web page's start-up ID setting (`off`, then
   a reset: the ID is built from the address).
 - Clear, trigger, local and remote on an instrument that shows them (front-panel remote indicator).
-- SRQ events: `vxi11_check.py <ip> --board --srq-cmd <cmd>` with a command that makes the instrument request service;
-  then a VISA that uses the interrupt channel (NI or Keysight VISA on Windows: `viEnableEvent` with
+- SRQ events with a VISA that uses the interrupt channel (NI or Keysight VISA on Windows: `viEnableEvent` with
   `VI_EVENT_SERVICE_REQ`), and once with USB (USBTMC) in use at the same time.
 
 ## 3. Release
