@@ -47,8 +47,8 @@ make bringup [SIM=1] [STAGE=flash|log|usb|usbtmc|net] [HOST=ip]   # tools/bringu
 **No GPIB plug (SIM=1):** without a bus ATN reads low, so the normal firmware waits for an instrument: the network and
 web page (with the firmware update) run, VXI-11 takes calls but holds their bus jobs, USB and the instrument ports
 (5025, 1234) don't. `make SIM=1` swaps the GPIB lines for gpib-core's simulated SCPI instrument
-(`gpib-core/sim/`: `*IDN?` = `LANGPIB,SIMULATED,0,0.1`, `MEAS?`, `BLOCK? n`, echoes other queries) and leaves the
-GPIB pins untouched. It enumerates as "LAN GPIB adapter (simulated GPIB)", logs `GPIB: SIMULATED instrument`, and
+(`gpib-core/sim/`: `*IDN?` = `LANGPIB,SIMULATED,0,0.1`, `MEAS?`, `BLOCK? n`, `SRQ` requests service, echoes other
+queries) and leaves the GPIB pins untouched. It enumerates as "LAN GPIB adapter (simulated GPIB)", logs `GPIB: SIMULATED instrument`, and
 `make production` refuses it. Everything but the GPIB lines can be brought up this way: USB, Ethernet, VXI-11, 5025,
 1234, the web page, mDNS, settings and DFU.
 
@@ -165,9 +165,10 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
   until the instrument search ends, calls wait for the bus (their io_timeout runs) and `inst0` is refused. Device
   names `inst0` (the instrument found at start-up) and `<interface>,PAD[,SAD]` (SAD 0-6, or 96-102), the interface
   being `gpib0`, `gpib`, `hpib`/`hpibN`, `inst0` (R&S VISA) or the one set with `net vxi` (the E5810's configurable
-  name); up to 16 links, 6 TCP connections, keepalive on; an infinite io_timeout is 120 s, as on the E5810. Rule by
-  rule: gpib-core `docs/vxi11-conformance.md`. Not yet: the interrupt channel (SRQ events), interface
-  links (`gpib0` alone) and `device_docmd`, which answer error 8.
+  name); up to 16 links, 6 TCP connections, keepalive on; an infinite io_timeout is 120 s, as on the E5810. SRQ
+  events (VISA `VI_EVENT_SERVICE_REQ`): the interrupt channel connects back to the client (TCP only), and every link
+  with SRQ enabled gets a `device_intr_srq` when the SRQ line goes true. Rule by rule: gpib-core
+  `docs/vxi11-conformance.md`. Not yet: interface links (`gpib0` alone) and `device_docmd`, which answer error 8.
 - **Recovery:** if a static address is wrong, `++net dhcp` over the USB CDC port, then `++rst`.
 - **mDNS** (lwIP's responder, gpib-core `mdns_lwip.c`): `<hostname>.local` from start-up (default `langpib-XXXX`, the
   last two MAC bytes; the same name goes to DHCP), then once the instrument is found `_vxi-11._tcp` (111),

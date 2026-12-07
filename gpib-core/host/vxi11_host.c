@@ -59,7 +59,7 @@ bool trace_enabled(void) { return s_trace_on; }
 
 /* --- sockets ----------------------------------------------------------------------------------------- */
 
-#define MAX_FDS (3 + 1 + 2 + 1 + 1 + VXI_MAX_CONNS)
+#define MAX_FDS (3 + 1 + 2 + 1 + 1 + 2 * VXI_MAX_CONNS)
 
 typedef struct {
 	int         fd;
@@ -133,6 +133,89 @@ static void service(conn_t *k, short revents)
 	}
 	if (vxi_failed(k->vc))
 		drop(k);
+}
+
+/* --- interrupt channels (create_intr_chan): non-blocking connects out to the client ------------------------- */
+
+typedef struct {
+	int         fd;
+	vxi_conn_t *vc;
+	bool        up;
+} intr_t;
+
+static intr_t s_intr[VXI_MAX_CONNS];
+
+static intr_t *intr_of(const vxi_conn_t *vc)
+{
+	for (int i = 0; i < VXI_MAX_CONNS; i++)
+		if ((s_intr[i].fd >= 0) && (s_intr[i].vc == vc))
+			return &s_intr[i];
+	return NULL;
+}
+
+static void intr_drop(intr_t *k)
+{
+	close(k->fd);
+	k->fd = -1;
+}
+
+bool vxi_intr_open(vxi_conn_t *vc, uint32_t ip, uint16_t port)
+{
+	intr_t *k = NULL;
+	for (int i = 0; !k && (i < VXI_MAX_CONNS); i++)
+		if (s_intr[i].fd < 0)
+			k = &s_intr[i];
+	int fd = k ? socket(AF_INET, SOCK_STREAM, 0) : -1;
+	if (fd < 0)
+		return false;
+	struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(ip) };
+	fcntl(fd, F_SETFL, O_NONBLOCK);
+	int r = connect(fd, (struct sockaddr *)&a, sizeof(a));
+	if ((r < 0) && (errno != EINPROGRESS)) {
+		close(fd);
+		return false;
+	}
+	*k = (intr_t){ .fd = fd, .vc = vc, .up = (r == 0) };
+	if (k->up)
+		vxi_intr_result(vc, true);
+	return true;
+}
+
+bool vxi_intr_send(vxi_conn_t *vc, const uint8_t *rec, uint32_t len)
+{
+	intr_t *k = intr_of(vc);
+	return k && k->up && (send(k->fd, rec, len, 0) == (ssize_t)len);
+}
+
+void vxi_intr_close(vxi_conn_t *vc)
+{
+	intr_t *k = intr_of(vc);
+	if (k)
+		intr_drop(k);
+}
+
+/* a connect that ended, or the client closing the channel; what it sends is dropped (one-way calls) */
+static void intr_service(intr_t *k, short revents)
+{
+	int err = 0;
+	socklen_t el = sizeof(err);
+	uint8_t junk[256];
+
+	if (!k->up) {
+		if (!(revents & (POLLOUT | POLLERR | POLLHUP)))
+			return;
+		getsockopt(k->fd, SOL_SOCKET, SO_ERROR, &err, &el);
+		k->up = !err;
+		if (err)
+			intr_drop(k);
+		vxi_intr_result(k->vc, !err);
+	} else if (revents & (POLLIN | POLLHUP | POLLERR)) {
+		ssize_t n = read(k->fd, junk, sizeof(junk));
+		if ((n == 0) || ((n < 0) && (errno != EAGAIN))) {
+			intr_drop(k);
+			vxi_intr_result(k->vc, false);
+		}
+	}
 }
 
 /* --- raw SCPI (5025) and Prologix (1234): one client each, a new one replaces the old ------------------------ */
@@ -281,7 +364,7 @@ int main(int argc, char **argv)
 	               listen_on(SOCK_STREAM, VXI_ABORT_PORT), listen_on(SOCK_DGRAM, pmap_port) };
 	static const vxi_channel_t chans[3] = { VXI_CH_PORTMAP, VXI_CH_CORE, VXI_CH_ABORT };
 	for (int i = 0; i < VXI_MAX_CONNS; i++)
-		s_conns[i].fd = -1;
+		s_conns[i].fd = s_intr[i].fd = -1;
 	s_streams[0].lfd = listen_on(SOCK_STREAM, SOCKETS_RAW_PORT);
 	s_streams[1].lfd = listen_on(SOCK_STREAM, SOCKETS_PROLOGIX_PORT);
 	for (int i = 0; i < 2; i++)
@@ -303,6 +386,7 @@ int main(int argc, char **argv)
 	for (;;) {
 		struct pollfd pf[MAX_FDS];
 		conn_t *owner[MAX_FDS];
+		intr_t *iowner[MAX_FDS];
 		int n = 0;
 		for (int i = 0; i < 4; i++)
 			pf[n++] = (struct pollfd){ .fd = lfd[i], .events = POLLIN };
@@ -313,9 +397,16 @@ int main(int argc, char **argv)
 		for (int i = 0; i < VXI_MAX_CONNS; i++)
 			if (s_conns[i].fd >= 0) {
 				uint32_t len;
+				iowner[n] = NULL;
 				owner[n] = &s_conns[i];
 				pf[n++] = (struct pollfd){ .fd = s_conns[i].fd,
 				                           .events = (short)(POLLIN | (vxi_tx(s_conns[i].vc, &len) ? POLLOUT : 0)) };
+			}
+		for (int i = 0; i < VXI_MAX_CONNS; i++)
+			if (s_intr[i].fd >= 0) {
+				owner[n] = NULL;
+				iowner[n] = &s_intr[i];
+				pf[n++] = (struct pollfd){ .fd = s_intr[i].fd, .events = s_intr[i].up ? POLLIN : POLLOUT };
 			}
 		poll(pf, (nfds_t)n, 1);
 
@@ -339,7 +430,9 @@ int main(int argc, char **argv)
 		if (pf[7].revents & POLLIN)
 			netfinder(nf_fd, start);
 		for (int i = 8; i < n; i++)
-			if (owner[i]->fd >= 0)
+			if (iowner[i] && (iowner[i]->fd >= 0) && pf[i].revents)
+				intr_service(iowner[i], pf[i].revents);
+			else if (owner[i] && (owner[i]->fd >= 0))
 				service(owner[i], pf[i].revents);
 
 		for (int k = 0; k < 200; k++) { /* simulated time runs on calls, not the clock */

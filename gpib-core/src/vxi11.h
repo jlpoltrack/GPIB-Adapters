@@ -1,9 +1,9 @@
 #ifndef VXI11_H_
 #define VXI11_H_
 
-/* VXI-11 server (portmapper, core and abort channels) as a transport-independent protocol layer. The network shim
- * (lwIP on the target, POSIX sockets on the host) opens a connection per accepted TCP socket, feeds it bytes with
- * vxi_rx() and sends what vxi_tx() returns. Calls that wait for the GPIB bus reply later, from vxi_task(). */
+/* VXI-11 server (portmapper, core, abort and interrupt channels) as a transport-independent protocol layer. The
+ * network shim (lwIP on the target, POSIX sockets on the host) opens a connection per accepted TCP socket, feeds it
+ * bytes with vxi_rx() and sends what vxi_tx() returns. Calls that wait for the GPIB bus reply later, from vxi_task(). */
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -32,5 +32,13 @@ void vxi_hold_bus(bool hold); /* true while the board's instrument search uses t
 
 /* Portmapper over UDP: one datagram in, the reply out. Returns the reply length, 0 for none. */
 uint32_t vxi_udp(const uint8_t *req, uint32_t len, uint8_t *resp, uint32_t max);
+
+/* Interrupt channel (create_intr_chan): an outgoing TCP connection per core connection, carrying one-way
+ * device_intr_srq calls. The shim implements the three below and reports with vxi_intr_result(). */
+bool vxi_intr_open(vxi_conn_t *c, uint32_t ip, uint16_t port); /* ip host-order; false: can't even try (then no
+                                                                    vxi_intr_result() or vxi_intr_close() for it) */
+bool vxi_intr_send(vxi_conn_t *c, const uint8_t *rec, uint32_t len); /* one record; false: dropped */
+void vxi_intr_close(vxi_conn_t *c); /* no vxi_intr_result() for it */
+void vxi_intr_result(vxi_conn_t *c, bool up); /* connected (true), or failed to / lost the connection (false) */
 
 #endif /* VXI11_H_ */

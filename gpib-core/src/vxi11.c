@@ -33,7 +33,12 @@
 
 #define CORE_PROG        0x0607AFu
 #define ABORT_PROG       0x0607B0u
+#define INTR_PROG        0x0607B1u /* DEVICE_INTR: our calls to the client (VXI-11 B.3.1) */
 #define VXI_VERS         1u
+#define DEVICE_TCP       0u        /* Device_AddrFamily */
+#define DEVICE_INTR_SRQ  30u
+#define HANDLE_MAX       40u       /* device_enable_srq's handle<40> */
+#define INTR_CONNECT_MS  3000u     /* create_intr_chan gives up (error 6) when the client hasn't answered by then */
 
 enum {
 	CREATE_LINK = 10, DEVICE_WRITE, DEVICE_READ, DEVICE_READSTB, DEVICE_TRIGGER, DEVICE_CLEAR, DEVICE_REMOTE,
@@ -45,7 +50,7 @@ enum {
 enum {
 	ERR_NONE = 0, ERR_SYNTAX = 1, ERR_NOT_ACCESSIBLE = 3, ERR_INVALID_LINK = 4, ERR_PARAMETER = 5,
 	ERR_NO_CHANNEL = 6, ERR_NOT_SUPPORTED = 8, ERR_RESOURCES = 9, ERR_LOCKED = 11, ERR_NO_LOCK = 12,
-	ERR_IO_TIMEOUT = 15, ERR_IO = 17, ERR_ADDRESS = 21, ERR_ABORT = 23,
+	ERR_IO_TIMEOUT = 15, ERR_IO = 17, ERR_ADDRESS = 21, ERR_ABORT = 23, ERR_CHANNEL_EXISTS = 29,
 };
 
 #define FLAG_WAITLOCK    0x01u
@@ -70,7 +75,10 @@ enum {
 
 typedef struct {
 	bool        used, locked;
+	bool        srq_on;             /* device_enable_srq; kept with or without an interrupt channel (Obs B.6.21) */
 	uint8_t     addr;
+	uint8_t     handle_len;
+	uint8_t     handle[HANDLE_MAX]; /* sent back unchanged in device_intr_srq (B.6.111) */
 	uint32_t    id;
 	vxi_conn_t *conn;
 } link_t;
@@ -81,12 +89,16 @@ typedef enum {
 	ST_WAIT_BUS,  /* waiting for the bus */
 	ST_WAIT_PRIO, /* serial poll waiting for the priority slot */
 	ST_JOB,       /* GPIB job running */
+	ST_WAIT_INTR, /* create_intr_chan: the interrupt connection is being made */
 } stage_t;
+
+typedef enum { INTR_NONE, INTR_CONNECTING, INTR_UP } intr_t;
 
 struct vxi_conn {
 	bool     used, failed, ready; /* ready: a complete record waits in rx */
 	bool     overflow;            /* the record outgrew rx: an oversized device_write, its data discarded */
 	uint8_t  ch;
+	uint8_t  intr;                /* intr_t: this core connection's interrupt channel (VXI-11 B.2.9) */
 	/* record marking */
 	uint8_t  mark[4], nmark;
 	bool     frag_last;
@@ -121,6 +133,8 @@ static vxi_conn_t *s_bus;         /* connection whose job is on the bus */
 static link_t     *s_holder;      /* link that left its instrument addressed (a message split over calls) */
 static uint8_t     s_rr;
 static bool        s_hold;        /* vxi_hold_bus(): the board's instrument search still has the bus */
+static bool        s_srq;         /* the SRQ line at the last vxi_task() */
+static uint32_t    s_intr_xid;
 
 static bool expired(uint32_t deadline)
 {
@@ -441,6 +455,105 @@ static void start_call(vxi_conn_t *c)
 	}
 }
 
+/* --- interrupt channel ------------------------------------------------------------------------------- */
+
+/* a one-way device_intr_srq call to the link's client (VXI-11 B.6.110-B.6.111) */
+static void send_srq(link_t *l)
+{
+	uint8_t rec[4 + 40 + 4 + HANDLE_MAX];
+	xdr_out_t o = { .p = rec, .max = sizeof(rec) };
+
+	xdr_put_u32(&o, 0); /* record mark */
+	xdr_put_u32(&o, ++s_intr_xid);
+	xdr_put_u32(&o, RPC_CALL);
+	xdr_put_u32(&o, 2);
+	xdr_put_u32(&o, INTR_PROG);
+	xdr_put_u32(&o, VXI_VERS);
+	xdr_put_u32(&o, DEVICE_INTR_SRQ);
+	for (int i = 0; i < 4; i++) /* AUTH_NONE credential and verifier */
+		xdr_put_u32(&o, 0);
+	xdr_put_opaque(&o, l->handle, l->handle_len);
+	uint32_t n = o.len - 4u;
+	rec[0] = (uint8_t)(0x80u | (n >> 24));
+	rec[1] = (uint8_t)(n >> 16);
+	rec[2] = (uint8_t)(n >> 8);
+	rec[3] = (uint8_t)n;
+	(void)vxi_intr_send(l->conn, rec, o.len); /* lost if the client doesn't take it: one-way, nothing to retry */
+}
+
+static void create_intr_chan(vxi_conn_t *c, xdr_in_t *in)
+{
+	uint32_t ip = xdr_u32(in), port = xdr_u32(in), prog = xdr_u32(in), vers = xdr_u32(in), family = xdr_u32(in);
+	if (in->err) {
+		reply_status(c, GARBAGE_ARGS);
+		return;
+	}
+	uint32_t err = (c->intr != INTR_NONE) ? ERR_CHANNEL_EXISTS :                        /* B.6.89 */
+	               ((family != DEVICE_TCP) || (prog != INTR_PROG) || (vers != VXI_VERS)) /* B.6.85-B.6.88, no UDP */
+	                   ? ERR_NOT_SUPPORTED : (!port || (port > 0xFFFFu) || !ip) ? ERR_NO_CHANNEL : ERR_NONE;
+	if (err) {
+		reply_result(c, err, 0, 0);
+		return;
+	}
+	c->intr = INTR_CONNECTING; /* first: the shim may report a connection made at once from inside vxi_intr_open() */
+	c->io_deadline = board_millis() + INTR_CONNECT_MS;
+	c->stage = ST_WAIT_INTR;
+	if (!vxi_intr_open(c, ip, (uint16_t)port) && (c->intr == INTR_CONNECTING)) {
+		c->intr = INTR_NONE;
+		reply_result(c, ERR_NO_CHANNEL, 0, 0);
+	}
+}
+
+void vxi_intr_result(vxi_conn_t *c, bool up)
+{
+	if (c->intr != INTR_CONNECTING) { /* a channel lost later: destroy_intr_chan will answer 6 */
+		if (!up)
+			c->intr = INTR_NONE;
+		return;
+	}
+	c->intr = up ? INTR_UP : INTR_NONE;
+	if (c->stage == ST_WAIT_INTR)
+		reply_result(c, up ? ERR_NONE : ERR_NO_CHANNEL, 0, 0); /* B.6.82, B.6.83 */
+}
+
+static void enable_srq(vxi_conn_t *c, xdr_in_t *in)
+{
+	link_t *l = find_link(xdr_u32(in));
+	bool on = xdr_u32(in) != 0;
+	uint32_t n;
+	const uint8_t *h = xdr_opaque(in, &n, HANDLE_MAX);
+	if (in->err) {
+		reply_status(c, GARBAGE_ARGS);
+		return;
+	}
+	if (!l || (l->conn != c)) { /* B.6.94; locks don't matter (B.6.95) */
+		reply_result(c, ERR_INVALID_LINK, 0, 0);
+		return;
+	}
+	bool was_on = l->srq_on;
+	l->srq_on = on;
+	memcpy(l->handle, h, n);
+	l->handle_len = (uint8_t)n;
+	reply_result(c, ERR_NONE, 0, 0);
+	if (on && !was_on && (c->intr == INTR_UP) && gpib_srq()) /* SRQ already true (VXI-11.2 B.4.14) */
+		send_srq(l);
+}
+
+/* on SRQ's FALSE to TRUE edge, every enabled link with a channel hears of it (VXI-11.2 B.4.13, B.4.15) */
+static void srq_task(void)
+{
+	bool srq = gpib_srq();
+	if (srq && !s_srq)
+		for (unsigned i = 0; i < VXI_MAX_LINKS; i++) {
+			link_t *l = &s_links[i];
+			if (l->used && l->srq_on && (l->conn->intr == INTR_UP))
+				send_srq(l);
+		}
+	s_srq = srq;
+}
+
+/* --- core calls -------------------------------------------------------------------------------------- */
+
 static void core_call(vxi_conn_t *c, xdr_in_t *in)
 {
 	uint32_t lid, flags, lock_tmo, io_tmo;
@@ -503,7 +616,9 @@ static void core_call(vxi_conn_t *c, xdr_in_t *in)
 		}
 		return;
 	}
-	case DEVICE_ENABLE_SRQ: /* no interrupt channel yet: 8 rather than a 0 that promises SRQ events */
+	case DEVICE_ENABLE_SRQ:
+		enable_srq(c, in);
+		return;
 	case DEVICE_DOCMD: {
 		link_t *l = find_link(xdr_u32(in));
 		if (in->err)
@@ -513,10 +628,13 @@ static void core_call(vxi_conn_t *c, xdr_in_t *in)
 		return;
 	}
 	case CREATE_INTR_CHAN:
-		reply_result(c, ERR_NOT_SUPPORTED, 0, 0);
+		create_intr_chan(c, in);
 		return;
-	case DESTROY_INTR_CHAN: /* there is none */
-		reply_result(c, ERR_NO_CHANNEL, 0, 0);
+	case DESTROY_INTR_CHAN: /* VXI-11 B.6.91-B.6.92 */
+		if (c->intr != INTR_NONE)
+			vxi_intr_close(c);
+		reply_result(c, (c->intr == INTR_UP) ? ERR_NONE : ERR_NO_CHANNEL, 0, 0);
+		c->intr = INTR_NONE;
 		return;
 	case 0: /* NULL procedure */
 		reply_empty(c);
@@ -813,6 +931,7 @@ void vxi_init(void)
 	s_bus = NULL;
 	s_holder = NULL;
 	s_hold = false;
+	s_srq = false;
 }
 
 void vxi_hold_bus(bool hold)
@@ -915,6 +1034,9 @@ void vxi_close(vxi_conn_t *c)
 	for (unsigned i = 0; i < VXI_MAX_LINKS; i++)
 		if (s_links[i].used && (s_links[i].conn == c))
 			destroy_link(&s_links[i]);
+	if (c->intr != INTR_NONE) /* the interrupt channel goes with its core connection (B.4.5) */
+		vxi_intr_close(c);
+	c->intr = INTR_NONE;
 	c->used = false;
 }
 
@@ -949,10 +1071,18 @@ void vxi_task(void)
 				gpib_abort(cur_job(c));
 			}
 			break;
+		case ST_WAIT_INTR:
+			if (expired(c->io_deadline)) {
+				vxi_intr_close(c);
+				c->intr = INTR_NONE;
+				reply_result(c, ERR_NO_CHANNEL, 0, 0);
+			}
+			break;
 		case ST_IDLE:
 			break;
 		}
 		pump(c);
 	}
+	srq_task();
 	grant_bus();
 }

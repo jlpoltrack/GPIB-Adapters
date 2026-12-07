@@ -15,6 +15,45 @@ uint8_t gpib_addr = 5;
 settings_t settings;
 void board_led_busy(bool busy) { (void)busy; }
 
+/* the interrupt channel shim: records what vxi11.c asks of it */
+static struct {
+	vxi_conn_t *c;
+	uint32_t    ip;
+	uint16_t    port;
+	bool        open, refuse;
+	int         opens, closes, nrec;
+	uint8_t     rec[16][128];
+	uint32_t    len[16];
+} s_intr;
+
+bool vxi_intr_open(vxi_conn_t *c, uint32_t ip, uint16_t port)
+{
+	assert(!s_intr.open || (s_intr.c != c));
+	if (s_intr.refuse)
+		return false;
+	s_intr.c = c;
+	s_intr.ip = ip;
+	s_intr.port = port;
+	s_intr.open = true;
+	s_intr.opens++;
+	return true;
+}
+
+bool vxi_intr_send(vxi_conn_t *c, const uint8_t *rec, uint32_t len)
+{
+	assert(s_intr.open && (c == s_intr.c) && (s_intr.nrec < 16) && (len <= 128));
+	memcpy(s_intr.rec[s_intr.nrec], rec, len);
+	s_intr.len[s_intr.nrec++] = len;
+	return true;
+}
+
+void vxi_intr_close(vxi_conn_t *c)
+{
+	assert(s_intr.open && (c == s_intr.c));
+	s_intr.open = false;
+	s_intr.closes++;
+}
+
 /* --- RPC client ----------------------------------------------------------------------------------------- */
 
 #define CORE  0x0607AFu
@@ -272,6 +311,7 @@ static void answer_idn(sim_dev_t *d)
 static void setup(void)
 {
 	memset(s_sent, 0, sizeof(s_sent));
+	memset(&s_intr, 0, sizeof(s_intr));
 	sim_reset();
 	gpib_init();
 	vxi_init();
@@ -542,8 +582,6 @@ static void test_control(void)
 	d->ncmds = 0;
 	assert(generic(c, REMOTE, lid, NULL) == 0); /* SET RWLS: the instrument is listen-addressed */
 	assert(d->ncmds == 3 && d->cmds[0] == 0x3F && d->cmds[1] == 0x25 && d->cmds[2] == 0x3F);
-	assert(generic(c, ENABLE_SRQ, lid, NULL) == 8);
-	assert(generic(c, ENABLE_SRQ, 999, NULL) == 4);
 
 	xdr_out_t o = call(CORE, 1, DOCMD);
 	xdr_put_u32(&o, lid);
@@ -859,6 +897,182 @@ static void test_conformance(void)
 	vxi_close(c);
 }
 
+/* --- interrupt channel ------------------------------------------------------------------------------- */
+
+static uint32_t enable_srq(vxi_conn_t *c, uint32_t lid, bool on, const char *handle, uint32_t *stat)
+{
+	xdr_out_t o = call(CORE, 1, ENABLE_SRQ);
+	xdr_put_u32(&o, lid);
+	xdr_put_u32(&o, on);
+	xdr_put_opaque(&o, handle, (uint32_t)strlen(handle));
+	send(c, &o);
+	xdr_in_t in = reply_stat(c, stat);
+	return *stat ? 0 : xdr_u32(&in);
+}
+
+static uint32_t srq_on(vxi_conn_t *c, uint32_t lid, bool on, const char *handle)
+{
+	uint32_t stat, err = enable_srq(c, lid, on, handle, &stat);
+	assert(stat == 0);
+	return err;
+}
+
+static void send_create_intr(vxi_conn_t *c, uint32_t prog, uint32_t vers, uint32_t family)
+{
+	xdr_out_t o = call(CORE, 1, CREATE_INTR_CHAN);
+	xdr_put_u32(&o, 0xC0A80105u); /* 192.168.1.5 */
+	xdr_put_u32(&o, 40001);
+	xdr_put_u32(&o, prog);
+	xdr_put_u32(&o, vers);
+	xdr_put_u32(&o, family);
+	send(c, &o);
+}
+
+static uint32_t intr_reply(vxi_conn_t *c)
+{
+	xdr_in_t in = reply(c);
+	uint32_t err = xdr_u32(&in);
+	assert(!in.err && in.pos == in.len);
+	return err;
+}
+
+/* create_intr_chan whose connection comes up (up) or fails (!up) */
+static uint32_t create_intr(vxi_conn_t *c, bool up)
+{
+	send_create_intr(c, 0x0607B1u, 1, 0);
+	spin(100);
+	if (s_intr.open && (s_intr.c == c) && !reply_ready(c))
+		vxi_intr_result(c, up);
+	return intr_reply(c);
+}
+
+/* checks device_intr_srq record i: a one-way CALL of DEVICE_INTR v1 proc 30 with the handle */
+static void check_srq(int i, const char *handle)
+{
+	xdr_in_t in = { .p = s_intr.rec[i], .len = s_intr.len[i] };
+	assert(xdr_u32(&in) == (0x80000000u | (s_intr.len[i] - 4)));
+	xdr_u32(&in); /* xid */
+	assert(xdr_u32(&in) == 0 && xdr_u32(&in) == 2);
+	assert(xdr_u32(&in) == 0x0607B1u && xdr_u32(&in) == 1 && xdr_u32(&in) == 30);
+	for (int k = 0; k < 4; k++)
+		assert(xdr_u32(&in) == 0);
+	uint32_t n;
+	const uint8_t *h = xdr_opaque(&in, &n, 40);
+	assert(!in.err && in.pos == in.len && (n == strlen(handle)) && !memcmp(h, handle, n));
+}
+
+static void raise_srq(sim_dev_t *d, bool on)
+{
+	d->srq = on;
+	spin(10);
+}
+
+static void test_intr(void)
+{
+	setup();
+	sim_dev_t *d = sim_add(5, -1);
+	vxi_conn_t *c = vxi_open(VXI_CH_CORE);
+	uint32_t l1 = link_ok(c, "gpib0,5"), l2 = link_ok(c, "inst0"), l3 = link_ok(c, "gpib0,5"), stat, stb;
+	char longer[42];
+
+	/* enable_srq without a channel: kept, nothing sent (B.6.93, Obs B.6.21) */
+	assert(srq_on(c, l1, true, "H1") == 0);
+	assert(srq_on(c, 999, true, "H1") == 4);
+	memset(longer, 'h', 41);
+	longer[41] = '\0';
+	assert(enable_srq(c, l1, true, longer, &stat) == 0 && stat == 4); /* handle<40> */
+	raise_srq(d, true);
+	raise_srq(d, false);
+	assert(s_intr.nrec == 0);
+
+	/* create_intr_chan: 8 for UDP, other families, programs and versions, without trying (B.6.85-B.6.88) */
+	uint32_t bad[][3] = { { 0x0607B1u, 1, 1 }, { 0x0607B1u, 1, 7 }, { 0x0607B0u, 1, 0 }, { 0x0607B1u, 2, 0 } };
+	for (int i = 0; i < 4; i++) {
+		send_create_intr(c, bad[i][0], bad[i][1], bad[i][2]);
+		assert(intr_reply(c) == 8);
+	}
+	assert(s_intr.opens == 0);
+
+	/* the reply waits for the connection, to hostAddr:hostPort (B.6.82) */
+	send_create_intr(c, 0x0607B1u, 1, 0);
+	spin(100);
+	assert(!reply_ready(c) && s_intr.open && s_intr.ip == 0xC0A80105u && s_intr.port == 40001);
+	vxi_intr_result(c, true);
+	assert(intr_reply(c) == 0);
+	assert(create_intr(c, true) == 29 && s_intr.opens == 1); /* one channel per connection (B.2.9, B.6.89) */
+
+	/* the FALSE to TRUE edge, once per enabled link (VXI-11.2 B.4.13, B.4.15) */
+	assert(srq_on(c, l2, true, "second") == 0);
+	raise_srq(d, true);
+	assert(s_intr.nrec == 2);
+	check_srq(0, "H1");
+	check_srq(1, "second");
+	spin(1000);
+	assert(s_intr.nrec == 2); /* still true: no more */
+	assert(generic(c, READSTB, l1, &stb) == 0 && stb == 0x40 && !d->srq); /* the poll clears it */
+	raise_srq(d, true);
+	assert(s_intr.nrec == 4);
+
+	/* enabled while SRQ is true: sent at once, but only on a disabled to enabled change (VXI-11.2 B.4.14) */
+	assert(srq_on(c, l3, true, "") == 0);
+	assert(s_intr.nrec == 5);
+	check_srq(4, "");
+	assert(srq_on(c, l3, true, "new") == 0 && s_intr.nrec == 5);
+	assert(srq_on(c, l3, false, "") == 0 && srq_on(c, l2, false, "") == 0);
+	raise_srq(d, false);
+	raise_srq(d, true);
+	assert(s_intr.nrec == 6);
+	check_srq(5, "H1");
+
+	/* the same with the lock held elsewhere (B.6.95) */
+	vxi_conn_t *c2 = vxi_open(VXI_CH_CORE);
+	uint32_t lx = link_ok(c2, "gpib0,5");
+	assert(lock(c2, lx, 0, 0) == 0);
+	assert(srq_on(c, l2, true, "x") == 0 && s_intr.nrec == 7);
+	vxi_close(c2);
+
+	/* destroy_intr_chan: 0, then 6; the links stay enabled, but nothing goes out (B.6.91, B.6.92, B.6.110) */
+	xdr_out_t o = call(CORE, 1, DESTROY_INTR_CHAN);
+	send(c, &o);
+	assert(intr_reply(c) == 0 && s_intr.closes == 1 && !s_intr.open);
+	o = call(CORE, 1, DESTROY_INTR_CHAN);
+	send(c, &o);
+	assert(intr_reply(c) == 6);
+	raise_srq(d, false);
+	raise_srq(d, true);
+	assert(s_intr.nrec == 7);
+
+	/* a new channel: the enable states held (Obs B.6.21) */
+	raise_srq(d, false);
+	assert(create_intr(c, true) == 0 && s_intr.opens == 2);
+	raise_srq(d, true);
+	assert(s_intr.nrec == 9);
+
+	/* a channel the client dropped is gone: destroy answers 6, create works again */
+	vxi_intr_result(c, false);
+	o = call(CORE, 1, DESTROY_INTR_CHAN);
+	send(c, &o);
+	assert(intr_reply(c) == 6 && s_intr.closes == 1);
+	s_intr.open = false;
+
+	/* failures: refused, couldn't even try, no answer in time (B.6.83) */
+	assert(create_intr(c, false) == 6);
+	s_intr.open = false;
+	s_intr.refuse = true;
+	assert(create_intr(c, true) == 6);
+	s_intr.refuse = false;
+	send_create_intr(c, 0x0607B1u, 1, 0);
+	spin(100);
+	assert(!reply_ready(c));
+	sim_now_us += 3100000;
+	assert(intr_reply(c) == 6 && s_intr.closes == 2 && !s_intr.open);
+
+	/* closing the core connection closes the channel (B.4.5) */
+	assert(create_intr(c, true) == 0);
+	vxi_close(c);
+	assert(s_intr.closes == 3 && !s_intr.open);
+}
+
 static void test_bad_input(void)
 {
 	setup();
@@ -927,6 +1141,7 @@ int main(void)
 	test_bus_sharing();
 	test_hold();
 	test_conformance();
+	test_intr();
 	test_bad_input();
 	puts("vxi11: all tests passed");
 	return 0;

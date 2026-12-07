@@ -14,7 +14,7 @@ from xyphro's UsbGpib, MIT). Public repo.
 | `LANGPIB-WCH/` | `Firmware/` (app, `bootloader/`, submodules in `lib/`, `tools/`), `Hardware/` (KiCad, production), `Enclosure/`, `tools/`, `docs/` (incl. `handoff.md`, `production-log.csv`) |
 | `USBGPIB-WCH/` | `Firmware/` (app, `test/`, submodule in `lib/`), `Hardware/` (KiCad, production, generated), `Enclosure/`, `docs/` (`hardware.md` pin map, `firmware.md`, `handoff.md`) |
 | `tools/` | `build_hashes.sh`, `dapboot_embedded.py` (see the refactor rule) |
-| `todo.md` | open work across the family (VXI-11 SRQ and interface links, board tests, release) |
+| `todo.md` | open work across the family (VXI-11 interface links, board tests, release) |
 | `.github/workflows/pages.yml` | CI: builds and tests the three firmwares and the web flasher; a `v*` tag makes a release |
 
 ## Build and test

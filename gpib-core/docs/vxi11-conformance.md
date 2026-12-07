@@ -17,14 +17,14 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 |---|---|---|---|
 | B.1.1-B.1.3 | Ethernet, TCP, ONC RPC + XDR | ok | Multi-fragment records accepted |
 | B.1.4 | Portmapper | ok | TCP and UDP 111: NULL, GETPORT (also for itself), DUMP (`rpcinfo -p`) |
-| B.1.5, B.2.1 | Every call implemented; core, abort and interrupt channels | open | Interrupt channel, docmd |
+| B.1.5, B.2.1 | Every call implemented; core, abort and interrupt channels | ok / open | docmd |
 | B.2.2-B.2.4 | In-order calls, reply after the action, I/O serialised | ok | One call per connection at a time; one VXI-11 job on the bus |
 | B.2.5, B.2.7, B.2.8 | Abort channel; one abort port; core works without it | ok | |
-| B.2.6, B.2.9, B.2.10, B.3.1 | Interrupt channel | open | |
+| B.2.6, B.2.9, B.2.10, B.3.1 | Interrupt channel | ok | Opened by create_intr_chan (an outgoing TCP connection), one per core connection, shared by its links; device_intr_srq goes out one-way, also in the middle of a call (Perm B.3.1) |
 | Rec B.4.1, B.4.2, B.4.1 | Several servers, several links per device | ok | 6 TCP connections for portmapper, core and abort together |
 | B.4.2, Obs B.4.5 | At least io_timeout for I/O; lock wait not counted | ok | An infinite io_timeout (>= 0x7FFFFFFF) is 120 s, as on the E5810; io_timeout starts when the lock is held; enforced also while queued behind another front end (500 ms grace); settling delays (SDC 150 ms, GTL 100 ms) not counted |
 | B.4.3 | At least lock_timeout; 0 fails at once | ok | lock_timeout >= 0x7FFFFFFF waits forever |
-| B.4.5 | Closed core connection frees links, locks, channels | ok / open | Links, locks, job freed; the abort connection isn't tied to it |
+| B.4.5 | Closed core connection frees links, locks, channels | ok / open | Links, locks, job and interrupt channel freed; the abort connection isn't tied to it |
 | Rec B.4.3 | Detect dead clients | ok | TCP keepalive (lwIP default 2 h, as the E5810's 7200 s) |
 
 ## VXI-11: the calls (B.6)
@@ -48,11 +48,11 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | B.6.63-B.6.70 | local | ok | UNL, LAD, GTL, 100 ms, UNL |
 | B.6.71-B.6.77 | lock: 11 if this link has it; waitlock; abortable; freed with the connection | ok | Taking a lock ends another link's message left open on that device |
 | B.6.78-B.6.81 | unlock: 0, 4, 12 | ok | |
-| B.6.82-B.6.92 | create/destroy_intr_chan | open | create answers 8; destroy answers 6 (no channel) |
-| B.6.93-B.6.95 | enable_srq | open | 4 for a bad lid, else 8 (0 would promise events that never come) |
+| B.6.82-B.6.92 | create/destroy_intr_chan | ok | TCP only: 8 for UDP, other families, a progNum other than 0x0607B1 or a progVers other than 1; 29 if one exists; 6 if the connection fails or takes over 3 s (also for hostAddr 0 or port 0); destroy 0, or 6 with none (also once the client closed it) |
+| B.6.93-B.6.95 | enable_srq | ok | Enable flag and handle (up to 40 bytes, longer is GARBAGE_ARGS) per link, kept with or without a channel (Obs B.6.21); 4 for a bad lid; locks don't matter |
 | B.6.96-B.6.105 | docmd | open | 4 for a bad lid, else 8 |
 | B.6.106-B.6.109 | abort: in-progress call ends with 23 after the abort reply; 4 for a bad lid | ok | |
-| B.6.110-B.6.111 | device_intr_srq | open | |
+| B.6.110-B.6.111 | device_intr_srq | ok | Only for enabled links with a channel, with the handle as received; lost if the client's TCP window is full (one-way, no retry) |
 
 ## VXI-11.2: the IEEE 488.1 gateway
 
@@ -68,7 +68,7 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | B.3.1-B.3.4 | Link, lock and abort handled in the gateway | ok | Aborting a running job resets the bus with IFC |
 | B.4.1, B.4.3 | write = SEND, read = RECEIVE | ok? | UNT, MTA, UNL, LAD; UNL, MLA, TAD |
 | B.4.5, B.4.7, B.4.9, B.4.11, B.4.16 | clear, trigger, remote, local, readstb as IEEE 488.2 sequences | ok? | All start with UNL now |
-| B.4.13-B.4.15 | SRQ to the client | open | |
+| B.4.13-B.4.15 | SRQ to the client | ok | On the SRQ line's FALSE to TRUE edge (polled each main-loop pass), and when a link is enabled (from disabled) while SRQ is already true; nothing else |
 | B.5.2 | docmd on a device link: 8 | ok | |
 
 ## VXI-11.3 (the `inst0` alias)
@@ -82,6 +82,10 @@ as above. Until the instrument search ends, `inst0` is refused (3) and other cal
 - `TCPIP::host::INSTR` means `inst0`; VISA uses VXI-11 for names starting `gpib`, `inst` or `vxi`, and with no name
   tries VXI-11 before HiSLIP (VPP-4.3 4.3.7, 4.3.8, 5.1.31).
 - VISA must support SRQ events on TCP/IP sessions (5.1.54): over VXI-11 only the interrupt channel delivers them.
+  pyvisa-py doesn't use it (no events on TCP/IP); `tools/vxi11_check.py` plays the client side with python-vxi11's
+  raw calls. The client reads the status byte with device_readstb, which clears RQS. USBTMC (LANGPIB-WCH's USB side)
+  serial-polls SRQ by itself while it was the bus's last user: a VXI-11 client then still gets its event, but its
+  readstb may find RQS already cleared.
 - `viGpibControlREN` maps to device_remote / device_local (6.5.6, Obs 6.5.1).
 - Exclusive locks only; VISA keeps shared locks on the PC (§3.6.1.6). VXI-11 locks don't keep out USBTMC, raw 5025
   or Prologix here.
@@ -91,12 +95,12 @@ as above. Until the instrument search ends, `inst0` is refused (3) and other cal
 
 ## Open
 
-1. Interrupt channel and SRQ events (V11 B.2.1, B.6.82-B.6.95, B.6.110; V11.2 B.4.13-B.4.15; VPP-4.3 5.1.54).
-2. Interface links and docmd (V11.2 B.1.3, B.4.x interface variants, B.5).
-3. Secondary addresses 7-30 (gpib-core's address byte holds 0-6).
-4. Judgment calls: tie the abort connection to its core connection (B.4.5); destroy_link of a link mid-message
+1. Interface links and docmd (V11.2 B.1.3, B.4.x interface variants, B.5).
+2. Secondary addresses 7-30 (gpib-core's address byte holds 0-6).
+3. Judgment calls: tie the abort connection to its core connection (B.4.5); destroy_link of a link mid-message
    unaddresses the instrument (B.6.11).
-5. Owner decisions: links per connection rather than in total; more connections.
+4. Owner decisions: links per connection rather than in total; more connections.
+5. The interrupt channel with a VISA that uses it (NI or Keysight on Windows) and a real instrument's SRQ.
 6. Needs the IEEE 488.2-1992 (IEC 60488-2:2004) text (§15, §16.2.4, .7, .8, .9.1, .10.1, .12, .18, .19.1) to settle the "ok?" rows:
    whether each sequence starts with the controller's talk address, whether the extra UNT before MTA and the
    UNL/UNT after an END write are allowed, and §15's power-on IFC and handshake timeout.

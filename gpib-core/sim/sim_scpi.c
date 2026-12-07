@@ -1,4 +1,5 @@
-/* A simulated SCPI instrument: answers *IDN?, *STB?, MEAS?, BLOCK? n, X..X? and echoes other queries */
+/* A simulated SCPI instrument: answers *IDN?, *STB?, MEAS?, BLOCK? n, X..X? and echoes other queries; SRQ
+ * requests service (until a serial poll) */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,7 +19,10 @@ void sim_scpi(sim_dev_t *d)
 	while (n && ((msg[n - 1] == '\n') || (msg[n - 1] == '\r')))
 		n--;
 	msg[n] = '\0';
-	if (!strcmp(msg, "*IDN?")) {
+	if (!strcmp(msg, "SRQ")) {
+		d->srq = true;
+		return;
+	} else if (!strcmp(msg, "*IDN?")) {
 		snprintf(ans, sizeof(ans), "LANGPIB,SIMULATED,0,0.1\n");
 	} else if (!strcmp(msg, "*STB?")) {
 		snprintf(ans, sizeof(ans), "%u\n", d->status);
