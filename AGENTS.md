@@ -14,6 +14,7 @@ from xyphro's UsbGpib, MIT). Public repo.
 | `LANGPIB-WCH/` | `Firmware/` (app, `bootloader/`, submodules in `lib/`, `tools/`), `Hardware/` (KiCad, production), `Enclosure/`, `tools/`, `docs/` (incl. `handoff.md`, `production-log.csv`) |
 | `USBGPIB-WCH/` | `Firmware/` (app, `test/`, submodule in `lib/`), `Hardware/` (KiCad, production, generated), `Enclosure/`, `docs/` (`hardware.md` pin map, `firmware.md`, `handoff.md`) |
 | `tools/` | `build_hashes.sh`, `dapboot_embedded.py` (see the refactor rule) |
+| `todo.md` | open work across the family (VXI-11 SRQ and interface links, board tests, release) |
 | `.github/workflows/pages.yml` | CI: builds and tests the three firmwares and the web flasher; a `v*` tag makes a release |
 
 ## Build and test
@@ -93,6 +94,9 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
   VPP-4.3, Keysight E5810 user's guide; local only, git-ignored), code comments cite their rule numbers, and a change
   updates `gpib-core/docs/vxi11-conformance.md`. Reason: an outside conformance review (2026-12-07) found error codes
   and timings that had been written from memory; the rule-by-rule check then found nine more.
+- **gpib-core: a front end that runs before `instr_startup()` ends must not submit bus jobs** (VXI-11 uses
+  `vxi_hold_bus()`). Reason: the start-up scan uses `gpib_run()`, which runs `gpib_task()` and so any job already
+  queued, in the middle of the scan (2026-12-07).
 - **gpib-core: a write that may meet a slow listener uses `GPIB_BYTE_TMO` (timeout per accepted byte), never
   `GPIB_SOFT_TMO`.** Reason: SOFT_TMO is read-only; on a write its timeout would end the job early as if done
   (Prologix plotter writes timed out after 10 s for the whole line before v0.3.0).
