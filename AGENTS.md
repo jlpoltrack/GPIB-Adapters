@@ -64,6 +64,12 @@ Flashing, bring-up and production targets: `USBGPIB-STM32/README.md`, `LANGPIB-W
   (`grep -rnI -E '/Volumes/|/Users/|@gmail|gho_'`); README and `docs/` must not send readers to private repos (this
   file may point to Tools-CAD: owner, 2026-11-25); every submodule must stay public. Vendor PDFs stay local
   (`.gitignore`). Reason: history keeps whatever is pushed; a private submodule breaks clones and CI.
+- **History: one commit per release.** Between releases, commit work as normal commits. A release squashes the
+  commits since the last tag into one `GPIB-Adapters vX.Y.Z: <summary>` commit (body: the squashed subjects), after
+  `git bundle create backups/git-history/pre-squash-<date>.bundle --all` (`/backups/` is ignored) and a
+  `pre-squash-<date>` tag on the old head, then tags it and force-pushes `main` and the tag. Hashes that docs quote
+  from before a squash are in that tag. Reason: owner's release rule (2026-12-07); v0.2.0 and v0.3.0 were squashed
+  afterwards, tag `pre-squash-2026-12-07`.
 
 ## Learnings
 
