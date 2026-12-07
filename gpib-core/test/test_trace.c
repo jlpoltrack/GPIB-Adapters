@@ -1,4 +1,4 @@
-/* Host tests for the bus trace (make test): every job owner gets its own name */
+/* Host tests for the bus trace (make test): every job owner gets its own name; notes */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -9,12 +9,15 @@
 static void (*s_hook)(const gpib_job_t *job);
 static char s_out[4096];
 static unsigned s_len;
+static bool s_busy; /* the UART takes nothing */
 
 void gpib_set_trace(void (*fn)(const gpib_job_t *job)) { s_hook = fn; }
 uint32_t board_millis(void) { return 42; }
 void board_trace_init(void) {}
 bool board_trace_putc(uint8_t c)
 {
+	if (s_busy)
+		return false;
 	if (s_len + 1 < sizeof(s_out))
 		s_out[s_len++] = (char)c;
 	return true;
@@ -45,6 +48,34 @@ int main(void)
 	traced(GPIB_OWNER_PX_NET, "42 PXN get 5 ok\r\n");
 	traced(GPIB_OWNER_PRIO, "42 PRI get 5 ok\r\n");
 	traced(GPIB_OWNER_BUS, "42 BUS get 5 ok\r\n");
+
+	/* a slow UART: lines that don't fit are dropped whole, and counted before the next one */
+	s_len = 0;
+	s_busy = true;
+	for (int i = 0; i < 100; i++) {
+		trace_note("note %02d", i); /* "42 note 00\r\n": 12 bytes, 85 fit in the ring */
+		trace_task();
+	}
+	s_busy = false;
+	trace_task();
+	trace_note("after");
+	trace_task();
+	s_out[s_len] = '\0';
+	assert(!strncmp(s_out, "42 note 00\r\n", 12));
+	assert(strstr(s_out, "42 note 84\r\n") && !strstr(s_out, "note 85"));
+	assert(strstr(s_out, "42 note 84\r\n(15 trace lines dropped: UART too slow)\r\n42 after\r\n"));
+
+	/* notes: with the time, only while the trace is on */
+	s_len = 0;
+	trace_note("VXI #%u open %s", 2u, "core");
+	trace_task();
+	s_out[s_len] = '\0';
+	assert(!strcmp(s_out, "42 VXI #2 open core\r\n"));
+	trace_enable(false);
+	s_len = 0;
+	trace_note("hidden");
+	trace_task();
+	assert(s_len == 0);
 	puts("trace: all tests passed");
 	return 0;
 }

@@ -14,6 +14,7 @@
 uint8_t gpib_addr = 5;
 settings_t settings;
 void board_led_busy(bool busy) { (void)busy; }
+void trace_note(const char *fmt, ...) { (void)fmt; }
 
 /* the interrupt channel shim: records what vxi11.c asks of it */
 static struct {

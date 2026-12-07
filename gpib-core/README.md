@@ -15,7 +15,7 @@ The board-independent firmware of the GPIB adapters, shared by
 | `vxi11`, `xdr.h` | VXI-11 server (portmapper, core, abort) as a transport-independent protocol layer |
 | `vxi11_lwip`, `sockets_lwip` | VXI-11, and raw SCPI 5025 + Prologix 1234 (one client each) + HTTP 80 (three), on lwIP raw TCP; NetFinder on UDP 3040 |
 | `netfinder` | Prologix NetFinder discovery (UDP 3040): answers the identify request only, never the settings change |
-| `settings`, `trace` | CRC-checked settings log in flash; GPIB bus trace |
+| `settings`, `trace` | CRC-checked settings log in flash; GPIB bus trace, with front-end events (`trace_note()`) |
 | `netcfg` | network settings (DHCP / static, hostname, VXI-11 interface name, update password from USB only): `!net` and `++net`; the board's network code reads them |
 | `http` | web page (`/`), LXI identification (`/lxi/identification`, schema 1.0), a network settings form and, with the board's `board_update_*()` hooks, a firmware upload (`POST /update`); on any `port_t` |
 | `mdns_lwip` | mDNS on lwIP: `<hostname>.local`, `_vxi-11._tcp`, `_scpi-raw._tcp`, `_lxi._tcp`, `_http._tcp` (with `LWIP_MDNS_RESPONDER`) |

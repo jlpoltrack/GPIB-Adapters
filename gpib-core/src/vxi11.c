@@ -9,6 +9,7 @@
 #include "instr.h"
 #include "settings.h"
 #include "board.h"
+#include "trace.h"
 
 /* ONC RPC */
 #define RPC_CALL         0u
@@ -135,6 +136,29 @@ static uint8_t     s_rr;
 static bool        s_hold;        /* vxi_hold_bus(): the board's instrument search still has the bus */
 static bool        s_srq;         /* the SRQ line at the last vxi_task() */
 static uint32_t    s_intr_xid;
+
+/* for trace notes: "#2" is s_conns[2] */
+static unsigned num(const vxi_conn_t *c)
+{
+	return (unsigned)(c - s_conns);
+}
+
+static const char *proc_name(uint32_t proc)
+{
+	static const char *const n[] = { "create_link", "write", "read", "readstb", "trigger", "clear", "remote", "local",
+	                                 "lock", "unlock", "enable_srq", "?", "docmd", "destroy_link" };
+	return ((proc >= CREATE_LINK) && (proc <= DESTROY_LINK)) ? n[proc - CREATE_LINK] : "?";
+}
+
+static const char *const s_chan[] = { [VXI_CH_PORTMAP] = "portmapper", [VXI_CH_CORE] = "core", [VXI_CH_ABORT] = "abort" };
+
+/* garbage on the stream: the shim closes the connection */
+static void fail(vxi_conn_t *c, const char *why)
+{
+	if (!c->failed)
+		trace_note("VXI #%u %s: %s, closing", num(c), s_chan[c->ch], why);
+	c->failed = true;
+}
 
 static bool expired(uint32_t deadline)
 {
@@ -367,11 +391,15 @@ static void create_link(vxi_conn_t *c, xdr_in_t *in)
 	if (!err && !l)
 		err = ERR_RESOURCES;
 	if (err) {
+		trace_note("VXI #%u create_link \"%.*s\": error %lu", num(c), (int)((n < 40) ? n : 40), (const char *)name,
+		           (unsigned long)err);
 		reply_result(c, err, 0, 0);
 		return;
 	}
 
 	*l = (link_t){ .used = true, .addr = addr, .id = new_lid(), .conn = c };
+	trace_note("VXI #%u link %lu \"%.*s\" (GPIB %u)", num(c), (unsigned long)l->id, (int)((n < 40) ? n : 40),
+	           (const char *)name, addr & 0x1Fu);
 	c->link = l;
 	if (!lock) {
 		reply_result(c, ERR_NONE, l->id, 0);
@@ -478,7 +506,8 @@ static void send_srq(link_t *l)
 	rec[1] = (uint8_t)(n >> 16);
 	rec[2] = (uint8_t)(n >> 8);
 	rec[3] = (uint8_t)n;
-	(void)vxi_intr_send(l->conn, rec, o.len); /* lost if the client doesn't take it: one-way, nothing to retry */
+	bool sent = vxi_intr_send(l->conn, rec, o.len); /* lost if the client doesn't take it: one-way, no retry */
+	trace_note("VXI #%u link %lu: device_intr_srq %s", num(l->conn), (unsigned long)l->id, sent ? "sent" : "DROPPED");
 }
 
 static void create_intr_chan(vxi_conn_t *c, xdr_in_t *in)
@@ -491,7 +520,11 @@ static void create_intr_chan(vxi_conn_t *c, xdr_in_t *in)
 	uint32_t err = (c->intr != INTR_NONE) ? ERR_CHANNEL_EXISTS :                        /* B.6.89 */
 	               ((family != DEVICE_TCP) || (prog != INTR_PROG) || (vers != VXI_VERS)) /* B.6.85-B.6.88, no UDP */
 	                   ? ERR_NOT_SUPPORTED : (!port || (port > 0xFFFFu) || !ip) ? ERR_NO_CHANNEL : ERR_NONE;
+	trace_note("VXI #%u create_intr_chan %lu.%lu.%lu.%lu:%lu%s", num(c), (unsigned long)(ip >> 24),
+	           (unsigned long)((ip >> 16) & 0xFFu), (unsigned long)((ip >> 8) & 0xFFu), (unsigned long)(ip & 0xFFu),
+	           (unsigned long)port, (family == DEVICE_TCP) ? "" : " (UDP)");
 	if (err) {
+		trace_note("VXI #%u interrupt channel: error %lu", num(c), (unsigned long)err);
 		reply_result(c, err, 0, 0);
 		return;
 	}
@@ -499,6 +532,7 @@ static void create_intr_chan(vxi_conn_t *c, xdr_in_t *in)
 	c->io_deadline = board_millis() + INTR_CONNECT_MS;
 	c->stage = ST_WAIT_INTR;
 	if (!vxi_intr_open(c, ip, (uint16_t)port) && (c->intr == INTR_CONNECTING)) {
+		trace_note("VXI #%u interrupt channel: no connection to spare", num(c));
 		c->intr = INTR_NONE;
 		reply_result(c, ERR_NO_CHANNEL, 0, 0);
 	}
@@ -507,10 +541,13 @@ static void create_intr_chan(vxi_conn_t *c, xdr_in_t *in)
 void vxi_intr_result(vxi_conn_t *c, bool up)
 {
 	if (c->intr != INTR_CONNECTING) { /* a channel lost later: destroy_intr_chan will answer 6 */
+		if (!up && (c->intr == INTR_UP))
+			trace_note("VXI #%u interrupt channel lost", num(c));
 		if (!up)
 			c->intr = INTR_NONE;
 		return;
 	}
+	trace_note("VXI #%u interrupt channel %s", num(c), up ? "up" : "FAILED to connect");
 	c->intr = up ? INTR_UP : INTR_NONE;
 	if (c->stage == ST_WAIT_INTR)
 		reply_result(c, up ? ERR_NONE : ERR_NO_CHANNEL, 0, 0); /* B.6.82, B.6.83 */
@@ -531,6 +568,8 @@ static void enable_srq(vxi_conn_t *c, xdr_in_t *in)
 		return;
 	}
 	bool was_on = l->srq_on;
+	trace_note("VXI #%u link %lu: SRQ %s, handle %lu bytes", num(c), (unsigned long)l->id, on ? "enabled" : "disabled",
+	           (unsigned long)n);
 	l->srq_on = on;
 	memcpy(l->handle, h, n);
 	l->handle_len = (uint8_t)n;
@@ -608,6 +647,7 @@ static void core_call(vxi_conn_t *c, xdr_in_t *in)
 		} else if (!l || (l->conn != c)) {
 			reply_result(c, ERR_INVALID_LINK, 0, 0);
 		} else if (c->proc == DESTROY_LINK) {
+			trace_note("VXI #%u link %lu destroyed", num(c), (unsigned long)l->id);
 			destroy_link(l);
 			reply_result(c, ERR_NONE, 0, 0);
 		} else {
@@ -631,6 +671,7 @@ static void core_call(vxi_conn_t *c, xdr_in_t *in)
 		create_intr_chan(c, in);
 		return;
 	case DESTROY_INTR_CHAN: /* VXI-11 B.6.91-B.6.92 */
+		trace_note("VXI #%u destroy_intr_chan%s", num(c), (c->intr == INTR_UP) ? "" : ": there is none");
 		if (c->intr != INTR_NONE)
 			vxi_intr_close(c);
 		reply_result(c, (c->intr == INTR_UP) ? ERR_NONE : ERR_NO_CHANNEL, 0, 0);
@@ -669,6 +710,7 @@ static void abort_call(vxi_conn_t *c, xdr_in_t *in)
 		reply_status(c, GARBAGE_ARGS);
 		return;
 	}
+	trace_note("VXI #%u device_abort link %lu", num(c), (unsigned long)(l ? l->id : 0));
 	if (l) {
 		vxi_conn_t *t = l->conn;
 		if ((t->link == l) && (t->stage != ST_IDLE) && (t->proc != CREATE_LINK)) { /* create_link: not abortable */
@@ -754,7 +796,7 @@ static void serve(vxi_conn_t *c)
 	call_t k;
 
 	if (!parse_call(&in, &k)) {
-		c->failed = true;
+		fail(c, "not an RPC call");
 		return;
 	}
 	c->xid = k.xid;
@@ -936,6 +978,8 @@ void vxi_init(void)
 
 void vxi_hold_bus(bool hold)
 {
+	if (hold != s_hold)
+		trace_note("VXI: bus %s", hold ? "held for the instrument search" : "free");
 	s_hold = hold;
 }
 
@@ -947,9 +991,11 @@ vxi_conn_t *vxi_open(vxi_channel_t ch)
 			memset(c, 0, sizeof(*c));
 			c->used = true;
 			c->ch = (uint8_t)ch;
+			trace_note("VXI #%u %s connection", num(c), s_chan[ch]);
 			return c;
 		}
 	}
+	trace_note("VXI %s connection refused: all %u in use", s_chan[ch], VXI_MAX_CONNS);
 	return NULL;
 }
 
@@ -976,7 +1022,7 @@ uint32_t vxi_rx(vxi_conn_t *c, const uint8_t *data, uint32_t len)
 				c->frag_last = (v >> 31) != 0;
 				c->frag_left = v & 0x7FFFFFFFu;
 				if (c->frag_left > DISCARD_MAX) /* not RPC (an HTTP "GET " reads as 1.2 GB) */
-					c->failed = true;
+					fail(c, "record too large");
 			}
 		} else {
 			uint32_t n = len - used, keep = RX_MAX - c->rx_len;
@@ -988,7 +1034,8 @@ uint32_t vxi_rx(vxi_conn_t *c, const uint8_t *data, uint32_t len)
 			c->rx_len += keep;
 			if ((keep < n) && !c->overflow) {
 				c->overflow = true;
-				c->failed = !oversized_write(c);
+				if (!oversized_write(c))
+					fail(c, "record too large");
 			}
 			c->frag_left -= n;
 			used += n;
@@ -1024,6 +1071,7 @@ bool vxi_failed(const vxi_conn_t *c)
 
 void vxi_close(vxi_conn_t *c)
 {
+	trace_note("VXI #%u %s closed", num(c), s_chan[c->ch]);
 	if (c->stage == ST_JOB) {
 		gpib_abort(cur_job(c));
 		if (s_bus == c) {
@@ -1053,13 +1101,17 @@ void vxi_task(void)
 			} else if (!c->lock_forever && expired(c->lock_deadline)) {
 				if (c->proc == CREATE_LINK) /* no link created (B.6.7) */
 					c->link->used = false;
+				trace_note("VXI #%u %s: lock_timeout, error 11", num(c), proc_name(c->proc));
 				reply_result(c, ERR_LOCKED, 0, 0);
 			}
 			break;
 		case ST_WAIT_BUS:
 		case ST_WAIT_PRIO:
-			if (!c->io_forever && expired(c->io_deadline))
+			if (!c->io_forever && expired(c->io_deadline)) {
+				trace_note("VXI #%u %s: io_timeout waiting for the bus%s, error 15", num(c), proc_name(c->proc),
+				           s_hold ? " (instrument search)" : "");
 				reply_result(c, ERR_IO_TIMEOUT, 0, 0);
+			}
 			else if ((c->stage == ST_WAIT_PRIO) && !s_hold && start_job(c))
 				c->stage = ST_JOB;
 			break;
@@ -1073,6 +1125,7 @@ void vxi_task(void)
 			break;
 		case ST_WAIT_INTR:
 			if (expired(c->io_deadline)) {
+				trace_note("VXI #%u interrupt channel: no answer in %u ms", num(c), INTR_CONNECT_MS);
 				vxi_intr_close(c);
 				c->intr = INTR_NONE;
 				reply_result(c, ERR_NO_CHANNEL, 0, 0);

@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,6 +57,17 @@ void board_reset(void) { exit(0); }
 static bool s_trace_on;
 void trace_enable(bool on) { s_trace_on = on; }
 bool trace_enabled(void) { return s_trace_on; }
+void trace_note(const char *fmt, ...) /* ++trace on (Prologix 1234): VXI-11 events on stdout */
+{
+	va_list ap;
+	if (!s_trace_on)
+		return;
+	va_start(ap, fmt);
+	vprintf(fmt, ap);
+	va_end(ap);
+	putchar('\n');
+	fflush(stdout);
+}
 
 /* --- sockets ----------------------------------------------------------------------------------------- */
 

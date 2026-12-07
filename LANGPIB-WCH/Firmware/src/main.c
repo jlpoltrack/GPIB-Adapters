@@ -136,10 +136,17 @@ int main(void)
 	net_init();
 	board_log("PHY id 0x%08lx\n", (unsigned long)net_phy_id());
 
+	static const char *const autoid[] = { "*IDN?", "off", "*IDN? after 5 s", "*IDN? after 15 s", "*IDN? after 30 s" };
+	uint32_t search_start = board_millis();
+	board_log("GPIB: searching for the instrument (start-up ID %s)\n",
+	          (settings.autoid < sizeof(autoid) / sizeof(autoid[0])) ? autoid[settings.autoid] : "?");
 	if (!instr_startup(idle)) { /* bus unplugged while searching: start over */
+		board_log("GPIB: bus gone while searching, resetting\n");
 		board_delay_ms(500);
 		update_reset();
 	}
+	board_log("GPIB: instrument at %u after %lu ms: %s\n", gpib_addr, (unsigned long)(board_millis() - search_start),
+	          instr_id());
 
 	net_start_services();
 	board_usb_connect();

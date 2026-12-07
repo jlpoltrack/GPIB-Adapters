@@ -99,7 +99,12 @@ multilib); the core also has Zba/Zbb/Zbs and vector, unused.
 - **Watchdog:** IWDG, LSI / 64, 2500 counts, about 4 s; stopped while a debugger halts the core (DBGMCU_CR is CSR 0x7C0).
   The LSI must be started first (RCC_RSTSCKR.LSION): without it the IWDG never takes its prescaler and reload.
 - **UART:** USART1 TX on J4 (PA9, 115200 8N1): gpib-core's bus trace and a blocking bring-up log (`board_log()`), which
-  prints the reset cause, HSE state, clock, UID, flash size, PHY ID and any trap from before the reset.
+  prints the reset cause, HSE state, clock, UID, flash size, PHY ID, any trap from before the reset, the instrument
+  search (its start-up ID mode, then the address, time taken and ID), the network address and loop statistics each
+  minute. With `++trace on` (USB or TCP 1234; off after a reset) the bus trace also carries VXI-11 events between
+  the bus jobs: connections, links, lock and I/O timeouts, aborts, the interrupt channel and each `device_intr_srq`.
+  Beyond what 115200 baud carries (query bursts), whole lines are dropped and counted: `(N trace lines dropped: UART
+  too slow)`. Read it without a reset: `Firmware/tools/uart_log.py FILE` through the SDI probe.
 - **LED:** D1 sinks into PA8 (active low). On: ready. 2 Hz: no GPIB bus. Long on, short off (1.1 s): bus, no
   instrument. 10 Hz: no crystal. Double blink each second: the bootloader (DFU). **DFU button:** SW1 on PD8, internal pull-up, read by the bootloader.
 

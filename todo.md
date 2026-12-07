@@ -23,18 +23,39 @@ interface link).
 
 ## 2. Board test with an instrument attached
 
-Done on board 1 with an Agilent 66332A at GPIB 5 (8d8b97e, 2026-12-07): `vxi11_check.py <ip> --board --srq-cmd
-"*CLS;*ESE 1;*SRE 32;*OPC"` all passed (SRQ events at enable and on the edge, stb 0x60), and `inst0`, `gpib0,5`,
-`inst0,5`, `hpib7,5` all reach it; device_local and device_remote turn its RMT annunciator off and on; a
-`gpib0,5` query sent while the adapter searched with the supply off was answered once it was switched on (12.8 s).
-Still to run:
+### Bench setup (2026-12-07)
 
+- Board 1 (langpib-92ce, UID 5739...) cabled to the Mac's built-in Ethernet (en0, link-local): adapter
+  169.254.207.146, Mac 169.254.222.98; find it with `dns-sd -G v4 langpib-92ce.local`. Network updates open (no
+  password): `make -C LANGPIB-WCH/Firmware netdfu HOST=169.254.207.146`.
+- One instrument: an Agilent 66332A supply on the adapter's plug, GPIB 5. Its output stays off: the checks use its
+  status registers only (to raise SRQ: `*CLS;*ESE 1;*SRE 32;*OPC`; afterwards `*CLS;*SRE 0;*ESE 0`).
+- SDI probe (RP2350-Zero) on J4; UART log without a reset: `cd LANGPIB-WCH/Firmware && python3 tools/uart_log.py
+  <file>`. `++trace on` over TCP 1234 (or USB) adds the bus trace and VXI-11 events; it is off after every reset.
+- Clients: `gpib-core/.venv/bin/python` (pyvisa-py, python-vxi11). Send `++rst` from Python with the socket held
+  open a moment: `nc` closes before the adapter reads it.
+- Settings as left: start-up ID `*IDN?`, no `net vxi` name.
+
+### Done on board 1 with the 66332A (8d8b97e and later, 2026-12-07)
+
+- `gpib-core/tools/vxi11_check.py 169.254.207.146 --board --srq-cmd "*CLS;*ESE 1;*SRE 32;*OPC"`: all passed, SRQ
+  events at enable and on the edge (stb 0x60).
+- `inst0`, `gpib0,5`, `inst0,5`, `hpib7,5` and a `net vxi` name (`lan5,5`, any case; `lan6,5` refused with 3) reach
+  it.
+- device_local and device_remote turn its RMT annunciator off and on.
+- A `gpib0,5` query sent while the adapter searched with the supply off was answered once it was switched on (12.8 s).
+- Start-up ID `off`, then a reset: the ID is built from the address (`GPIB_05_<UID>`), the search takes 117 ms, and
+  `inst0` and `lan5,5` still work.
+
+### Still to run
+
+- Right after a reset the adapter answers on its old link-local address for a few seconds, then drops off (Python:
+  "No route to host"; a POST timed out) until the log prints `net: address ... (AutoIP)`, apparently when DHCP gives
+  up and AutoIP claims the address again. This probably also explains the one query that failed in the Mac's TCP
+  connect (errno 60 after 75 s) right after a power cycle. Find out what lwIP's DHCP/AutoIP does with the address
+  in that window (net.c), and whether a remembered AutoIP address can be kept up throughout.
 - `vxi11_check.py --board` with the HP 3456A (`--expect '^[+-][0-9.]+E[+-][0-9]'`, `--srq-cmd SM004`), a non-488.2
   instrument.
-- Once, a query started right after the adapter was power-cycled failed in the Mac's TCP connect (errno 60 after
-  75 s) though the web page answered; not seen again. If it comes back, capture it with the UART log and a pcap.
-- A `net vxi` name against the real instrument; the web page's start-up ID setting (`off`, then
-  a reset: the ID is built from the address).
 - Clear and trigger on an instrument that shows them.
 - SRQ events with a VISA that uses the interrupt channel (NI or Keysight VISA on Windows: `viEnableEvent` with
   `VI_EVENT_SERVICE_REQ`), and once with USB (USBTMC) in use at the same time.
