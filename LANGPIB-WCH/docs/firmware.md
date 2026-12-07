@@ -45,7 +45,8 @@ make bringup [SIM=1] [STAGE=flash|log|usb|usbtmc|net] [HOST=ip]   # tools/bringu
 ```
 
 **No GPIB plug (SIM=1):** without a bus ATN reads low, so the normal firmware waits for an instrument: the network and
-web page (with the firmware update) run, USB and the instrument ports (VXI-11, 5025, 1234) don't. `make SIM=1` swaps the GPIB lines for gpib-core's simulated SCPI instrument
+web page (with the firmware update) run, VXI-11 takes calls but holds their bus jobs, USB and the instrument ports
+(5025, 1234) don't. `make SIM=1` swaps the GPIB lines for gpib-core's simulated SCPI instrument
 (`gpib-core/sim/`: `*IDN?` = `LANGPIB,SIMULATED,0,0.1`, `MEAS?`, `BLOCK? n`, echoes other queries) and leaves the
 GPIB pins untouched. It enumerates as "LAN GPIB adapter (simulated GPIB)", logs `GPIB: SIMULATED instrument`, and
 `make production` refuses it. Everything but the GPIB lines can be brought up this way: USB, Ethernet, VXI-11, 5025,
@@ -155,9 +156,18 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
 - **Settings** (gpib-core `netcfg.c`), the same command as `!net` on USBTMC and `++net` on Prologix (USB or TCP 1234):
   `net` (query: `dhcp; ip 192.168.1.23; name langpib-1a2b; update open`), `net dhcp` (the default: DHCP, AutoIP
   169.254.x.x if no server answers), `net static <ip> <mask> [<gateway>]`, `net name <host>` / `net name default`,
-  `net password <pw>` / `net password off` (firmware update over Ethernet; from USB only). Saved at once,
+  `net password <pw>` / `net password off` (firmware update over Ethernet; from USB only), `net vxi <name>` /
+  `net vxi default` (an extra VXI-11 interface name, below; applies at once). Saved at once,
   applied by `net_init()` at the next reset (`++rst` or a power cycle), so changing the address from the network
   doesn't cut the connection doing it. Invalid values are ignored, like other setters', and show in the query.
+- **VXI-11** (gpib-core `vxi11.c`; specs VXI-11, VXI-11.2): portmapper on TCP and UDP 111 (NULL, GETPORT, DUMP:
+  `rpcinfo -p <ip>`), core on 9010 (also reachable without the portmapper), abort on 9011. Listens from start-up;
+  until the instrument search ends, calls wait for the bus (their io_timeout runs) and `inst0` is refused. Device
+  names `inst0` (the instrument found at start-up) and `<interface>,PAD[,SAD]` (SAD 0-6, or 96-102), the interface
+  being `gpib0`, `gpib`, `hpib`/`hpibN`, `inst0` (R&S VISA) or the one set with `net vxi` (the E5810's configurable
+  name); up to 16 links, 6 TCP connections, keepalive on; an infinite io_timeout is 120 s, as on the E5810. Rule by
+  rule: gpib-core `docs/vxi11-conformance.md`. Not yet: the interrupt channel (SRQ events), interface
+  links (`gpib0` alone) and `device_docmd`, which answer error 8.
 - **Recovery:** if a static address is wrong, `++net dhcp` over the USB CDC port, then `++rst`.
 - **mDNS** (lwIP's responder, gpib-core `mdns_lwip.c`): `<hostname>.local` from start-up (default `langpib-XXXX`, the
   last two MAC bytes; the same name goes to DHCP), then once the instrument is found `_vxi-11._tcp` (111),
@@ -174,8 +184,9 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
   list` scans interfaces on Linux only). Passes against `vxi11_host` and on board 1 (see "Still to verify").
 - **Web page** (gpib-core `http.c`, TCP 80, three connections, a new one replaces the oldest):
   - `/`: the instrument (GPIB address, `*IDN?`, VISA strings), the network (address, mask, gateway, MAC), serial and
-    firmware, and a form for the network settings (`POST /net`, the same `net` command; invalid values are refused
-    with a message, nothing changes), and the firmware update form (`POST /update`, below; a password field only once one is set). While the
+    firmware, and a form for the network settings (`POST /net`, the same `net` command, plus the start-up
+    instrument ID query: on, off, or after 5, 15 or 30 s, as `++autoid`; invalid values are refused with a message,
+    nothing changes), and the firmware update form (`POST /update`, below; a password field only once one is set). While the
     instrument search runs, "Searching for an instrument" in place of the instrument and VISA strings.
   - `/lxi/identification`: the LXI identification XML (schema 1.0; while searching, no instrument and no address strings), for Keysight Connection Expert, NI MAX and the
     like. It validates against the LXI Consortium's XSD. `LXIVersion` says 1.6, but the adapter isn't LXI-certified
@@ -190,7 +201,7 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
 
 ## Raw SCPI (TCP 5025) and Prologix (TCP 1234)
 
-From gpib-core (`scpi_raw.c`, `prologix.c`, `sockets_lwip.c`), started with VXI-11 once the instrument is found. One
+From gpib-core (`scpi_raw.c`, `prologix.c`, `sockets_lwip.c`), started once the instrument is found. One
 client each; a new connection replaces the old one, so a client that vanished can't lock the port.
 
 - **5025:** each line goes to the instrument as sent (EOI on its last byte); a line with a `?` then reads the reply
@@ -296,8 +307,8 @@ USB DFU goes up by HTTP POST; the app checks it into a stage in unused flash and
   crosses the LAN in clear (no HTTPS), and images aren't signed. The web page keeps three connections, a new one replacing the oldest, so
   a burst of other requests during an upload drops it (409 or a reset; the stage stays invalid).
 - **Without an instrument:** the web page (and so the update form and `make netdfu`) runs from start-up, before the
-  instrument search ("Searching for an instrument" in place of the ID and VISA strings); VXI-11, raw SCPI and Prologix
-  open once an instrument is found. Board 1, 2026-11-21: page up and `make netdfu` with no instrument and no password.
+  instrument search ("Searching for an instrument" in place of the ID and VISA strings); raw SCPI and Prologix open
+  once an instrument is found, VXI-11 listens from start-up and runs its calls then. Board 1, 2026-11-21: page up and `make netdfu` with no instrument and no password.
   The resets for a lost bus (`update_reset()`) install a staged image first, so a "staged" reply is never dropped.
 - **Deferred (user, 2026-11-21):**
   - HTTPS: mbedTLS through lwIP's altcp_tls. Flash is no issue, and RAM now is: a TLS session needs ~30-40 KB, and

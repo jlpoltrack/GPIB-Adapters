@@ -145,6 +145,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	tcp_err(pcb, on_err);
 	tcp_poll(pcb, on_poll, 2);
 	tcp_nagle_disable(pcb); /* replies are small and a client waits for each */
+	ip_set_option(pcb, SOF_KEEPALIVE); /* a vanished client's links and locks are freed (VXI-11 Rec. B.4.3) */
 	return ERR_OK;
 }
 

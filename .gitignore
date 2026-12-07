@@ -16,3 +16,4 @@ fp-info-cache
 
 # vendor documents: local copies only, never published
 USBGPIB-STM32/docs/rm0008-*.pdf
+gpib-core/docs/specs/

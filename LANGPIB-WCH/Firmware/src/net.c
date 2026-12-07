@@ -3,6 +3,7 @@
 #include "net.h"
 #include "eth.h"
 #include "board.h"
+#include "vxi11.h"
 #include "vxi11_lwip.h"
 #include "sockets_lwip.h"
 #include "mdns_lwip.h"
@@ -97,13 +98,15 @@ void net_init(void)
 		dhcp_start(&s_netif); /* AutoIP takes over if no server answers */
 	mdns_lwip_init(&s_netif, s_hostname);
 	sockets_lwip_web_init(); /* web page and firmware update from the start, instrument or not */
+	vxi11_lwip_init();       /* VXI-11 listens from the start too, its bus jobs held until the search ends */
+	vxi_hold_bus(true);
 	board_log("net: %s, %s.local\n", fixed ? "static" : "dhcp", s_hostname);
 }
 
 void net_start_services(void)
 {
 	if (!s_services) {
-		vxi11_lwip_init();
+		vxi_hold_bus(false);
 		sockets_lwip_init(); /* raw SCPI 5025, Prologix 1234 */
 		mdns_lwip_services(&s_netif);
 	}
@@ -155,10 +158,9 @@ void net_task(void)
 {
 	net_poll();
 	sockets_lwip_web_task();
-	if (s_services) {
-		vxi11_lwip_task();
+	vxi11_lwip_task();
+	if (s_services)
 		sockets_lwip_task();
-	}
 }
 
 uint32_t net_phy_id(void)

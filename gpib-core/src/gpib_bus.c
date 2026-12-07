@@ -88,18 +88,22 @@ static void compile(gpib_job_t *j)
 		add(j, SPD);
 		add(j, UNT);
 		break;
+	/* addressed commands start with UNL, so no other listener acts on them (IEEE 488.2 16.2, VXI-11.2 B.4) */
 	case GPIB_OP_SDC: /* the delays are not in the NI adapter, but instruments with NI chipsets need them */
+		add(j, UNL);
 		add_addr(j, LAG);
 		add(j, SDC);
 		add(j, UNL);
 		add(j, P_DELAY(150));
 		break;
 	case GPIB_OP_GET:
+		add(j, UNL);
 		add_addr(j, LAG);
 		add(j, GET);
 		add(j, UNL);
 		break;
 	case GPIB_OP_GTL:
+		add(j, UNL);
 		add_addr(j, LAG);
 		add(j, GTL);
 		add(j, P_DELAY(100));
@@ -107,6 +111,11 @@ static void compile(gpib_job_t *j)
 		break;
 	case GPIB_OP_LLO:
 		add(j, LLO);
+		break;
+	case GPIB_OP_REMOTE: /* the caller asserts REN */
+		add(j, UNL);
+		add_addr(j, LAG);
+		add(j, UNL);
 		break;
 	case GPIB_OP_UNADDRESS:
 		add(j, UNL);
@@ -155,6 +164,9 @@ static void start(gpib_job_t *j)
 	j->deadline = board_millis() + j->timeout_ms;
 	if (j->flags & GPIB_SOFT_TMO) /* the per-byte timeout starts with the data; addressing gets a second */
 		j->deadline += 1000;
+	for (uint8_t i = 0; i < j->nprog; i++) /* settling delays (after SDC, GTL) don't count against the timeout */
+		if (j->prog[i] >= 0x200)
+			j->deadline += (j->prog[i] & 0xFFu) + 1u;
 }
 
 static void pick(void)

@@ -57,8 +57,8 @@ static void loop_stats(uint32_t pass_start)
 	}
 }
 
-/* during instrument start-up: the network and web page keep up (status, settings, firmware update); the instrument
- * ports (VXI-11, raw SCPI, Prologix) aren't listening yet */
+/* during instrument start-up: the network and web page keep up (status, settings, firmware update); VXI-11 takes
+ * calls but holds their bus jobs, raw SCPI and Prologix aren't listening yet */
 static void idle(void)
 {
 	board_watchdog_feed();

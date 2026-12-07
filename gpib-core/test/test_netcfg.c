@@ -122,6 +122,22 @@ static void test_name(void)
 	assert(query_is("dhcp; ip 192.168.1.23; name langpib-1a2b; update open"));
 }
 
+static void test_vxi_name(void)
+{
+	char r[96];
+	setup();
+	cmd("net vxi hpib7", r, sizeof(r));
+	assert(query_is("dhcp; ip 192.168.1.23; name langpib-1a2b; update open; vxi hpib7"));
+	const char *bad[] = { "net vxi 7hpib", "net vxi hp-ib", "net vxi abcdefghijklmnop", "net vxi" };
+	for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+		cmd(bad[i], r, sizeof(r));
+	assert(query_is("dhcp; ip 192.168.1.23; name langpib-1a2b; update open; vxi hpib7"));
+	cmd("net vxi abcdefghijklmno", r, sizeof(r)); /* 15: the longest */
+	assert(query_is("dhcp; ip 192.168.1.23; name langpib-1a2b; update open; vxi abcdefghijklmno"));
+	cmd("net vxi default", r, sizeof(r));
+	assert(query_is("dhcp; ip 192.168.1.23; name langpib-1a2b; update open"));
+}
+
 static void test_no_network(void)
 {
 	setup();
@@ -193,6 +209,7 @@ int main(void)
 	test_static_and_back();
 	test_bad_static_ignored();
 	test_name();
+	test_vxi_name();
 	test_no_network();
 	test_short_buffer();
 	test_via_instr_command();

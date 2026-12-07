@@ -25,6 +25,7 @@ typedef enum {
 	GPIB_OP_UNADDRESS, /* UNL + UNT, ends a message cut short */
 	GPIB_OP_LISTEN_ONLY, /* READ without addressing: capture an instrument in talk-only mode (plotter output) */
 	GPIB_OP_TALK_ONLY,   /* WRITE without addressing: to listen-only devices (printers, plotters) */
+	GPIB_OP_REMOTE,    /* listen-address the instrument with REN true (IEEE 488.2 SET RWLS) */
 } gpib_op_t;
 
 /* job flags */
@@ -44,7 +45,7 @@ typedef struct gpib_job {
 	uint8_t  op, addr, flags, term;
 	uint8_t *buf;
 	uint16_t len;
-	uint16_t timeout_ms;  /* from when the job starts; 0 = until aborted */
+	uint32_t timeout_ms;  /* from when the job starts; 0 = until aborted */
 	/* result */
 	volatile gpib_status_t status;
 	uint16_t done;        /* bytes transferred */

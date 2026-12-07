@@ -237,6 +237,21 @@ static void test_form(void)
 	assert(settings.net_ip[0] == 10 && settings.net_gw[0] == 0 && !strcmp(settings.net_name, "lab-2"));
 	assert(strstr(post("mode=dhcp&name="), "msg ok") && !settings.net_name[0]); /* empty: the default */
 	assert(strstr(s_out, "value=\"dhcp\" checked") && strstr(s_out, "name=\"ip\" value=\"\""));
+
+	/* VXI-11 interface name and the start-up ID query */
+	assert(settings.autoid == AUTOID_ON && strstr(s_out, "<option value=\"on\" selected>"));
+	assert(strstr(post("mode=dhcp&name=&vxi=hpib7&autoid=off"), "msg ok"));
+	assert(!strcmp(settings.vxi_intf, "hpib7") && settings.autoid == AUTOID_OFF);
+	assert(strstr(s_out, "name=\"vxi\" maxlength=\"15\" value=\"hpib7\"") && strstr(s_out, "\"off\" selected>"));
+	settings_init(); /* in flash */
+	assert(!strcmp(settings.vxi_intf, "hpib7") && settings.autoid == AUTOID_OFF);
+	assert(strstr(post("mode=dhcp&vxi=7x&autoid=on"), "msg bad") && strstr(s_out, "VXI-11 interface name"));
+	assert(strstr(post("mode=dhcp&autoid=sometimes"), "msg bad"));
+	assert(!strcmp(settings.vxi_intf, "hpib7") && settings.autoid == AUTOID_OFF); /* nothing changed */
+	assert(strstr(post("mode=dhcp&vxi=&autoid=slower"), "msg ok") && !settings.vxi_intf[0]);
+	assert(settings.autoid == AUTOID_SLOWER);
+	assert(strstr(post("mode=dhcp"), "msg ok") && (settings.autoid == AUTOID_SLOWER)); /* absent: kept */
+	settings.autoid = AUTOID_ON;
 }
 
 /* POST /update with the body; pw NULL: no password header; len false: no Content-Length */

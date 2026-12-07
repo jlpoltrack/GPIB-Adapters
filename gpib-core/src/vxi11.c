@@ -7,6 +7,7 @@
 #include "xdr.h"
 #include "gpib_bus.h"
 #include "instr.h"
+#include "settings.h"
 #include "board.h"
 
 /* ONC RPC */
@@ -26,7 +27,9 @@
 #define PMAP_VERS        2u
 #define PMAP_NULL        0u
 #define PMAP_GETPORT     3u
+#define PMAP_DUMP        4u
 #define IPPROTO_TCP      6u
+#define IPPROTO_UDP      17u
 
 #define CORE_PROG        0x0607AFu
 #define ABORT_PROG       0x0607B0u
@@ -41,8 +44,8 @@ enum {
 
 enum {
 	ERR_NONE = 0, ERR_SYNTAX = 1, ERR_NOT_ACCESSIBLE = 3, ERR_INVALID_LINK = 4, ERR_PARAMETER = 5,
-	ERR_NOT_SUPPORTED = 8, ERR_RESOURCES = 9, ERR_LOCKED = 11, ERR_NO_LOCK = 12, ERR_IO_TIMEOUT = 15, ERR_IO = 17,
-	ERR_ABORT = 23,
+	ERR_NO_CHANNEL = 6, ERR_NOT_SUPPORTED = 8, ERR_RESOURCES = 9, ERR_LOCKED = 11, ERR_NO_LOCK = 12,
+	ERR_IO_TIMEOUT = 15, ERR_IO = 17, ERR_ADDRESS = 21, ERR_ABORT = 23,
 };
 
 #define FLAG_WAITLOCK    0x01u
@@ -53,9 +56,14 @@ enum {
 #define REASON_END       4u
 
 #define DEVICE_NAME_MAX  64u
-#define FOREVER          0x7FFFFFFFu /* io_timeout from here on: no timeout */
+#define FOREVER          0x7FFFFFFFu /* io_timeout or lock_timeout from here on: no timeout */
+#define INFINITE_IO_MS   120000u     /* an infinite io_timeout gets this (the E5810's default), so a silent
+                                        instrument can't hold the bus for every front end */
+#define JOB_GRACE_MS     500u        /* past io_timeout before a queued or late job is aborted: room for the
+                                        bus job's own timeout and settling delays */
 
 #define RX_MAX        (VXI_MAX_DATA + 2u * AUTH_MAX + 128u)
+#define DISCARD_MAX   0x100000u          /* the largest record fragment taken (and discarded) past RX_MAX */
 #define REPLY_HDR     28u                /* record mark, xid, REPLY, MSG_ACCEPTED, verifier (2 words), SUCCESS */
 #define READ_DATA_OFS (REPLY_HDR + 12u)  /* + error, reason, data length */
 #define TX_MAX        (READ_DATA_OFS + VXI_MAX_DATA + 4u)
@@ -77,6 +85,7 @@ typedef enum {
 
 struct vxi_conn {
 	bool     used, failed, ready; /* ready: a complete record waits in rx */
+	bool     overflow;            /* the record outgrew rx: an oversized device_write, its data discarded */
 	uint8_t  ch;
 	/* record marking */
 	uint8_t  mark[4], nmark;
@@ -89,14 +98,21 @@ struct vxi_conn {
 	/* the call being served */
 	stage_t  stage;
 	uint32_t xid, proc, flags;
-	uint32_t io_deadline, lock_deadline;
-	bool     io_forever, aborted;
+	uint32_t io_timeout, io_deadline, lock_deadline;
+	bool     io_forever, lock_forever, aborted;
+	bool     io_expired;  /* io_timeout ran out with the job still queued or running: it was aborted, reply 15 */
 	link_t  *link;
 	const uint8_t *wdata;
 	uint32_t wlen, rsize;
 	uint8_t  term, stb;
-	gpib_job_t job;
+	gpib_job_t job;   /* the link's bus jobs; destroy_link ends a message left open through it */
+	gpib_job_t spoll; /* serial polls: a priority job, so it must not take over job's owner */
 };
+
+static gpib_job_t *cur_job(vxi_conn_t *c)
+{
+	return (c->proc == DEVICE_READSTB) ? &c->spoll : &c->job;
+}
 
 static vxi_conn_t  s_conns[VXI_MAX_CONNS];
 static link_t      s_links[VXI_MAX_LINKS];
@@ -104,6 +120,7 @@ static uint32_t    s_next_lid;
 static vxi_conn_t *s_bus;         /* connection whose job is on the bus */
 static link_t     *s_holder;      /* link that left its instrument addressed (a message split over calls) */
 static uint8_t     s_rr;
+static bool        s_hold;        /* vxi_hold_bus(): the board's instrument search still has the bus */
 
 static bool expired(uint32_t deadline)
 {
@@ -140,7 +157,14 @@ static void end_reply(vxi_conn_t *c, xdr_out_t *o)
 	c->stage = ST_IDLE;
 	c->link = NULL;
 	c->ready = false;
+	c->overflow = false;
 	c->rx_len = 0;
+}
+
+static void reply_empty(vxi_conn_t *c)
+{
+	xdr_out_t o = begin_reply(c->tx, TX_MAX, c->xid, ACCEPT_SUCCESS, true);
+	end_reply(c, &o);
 }
 
 static void reply_status(vxi_conn_t *c, uint32_t stat)
@@ -159,6 +183,11 @@ static void reply_result(vxi_conn_t *c, uint32_t err, uint32_t n, uint32_t reaso
 	xdr_out_t o = begin_reply(c->tx, TX_MAX, c->xid, ACCEPT_SUCCESS, true);
 	xdr_put_u32(&o, err);
 	switch (c->proc) {
+	case CREATE_LINK: /* n: the link id */
+		xdr_put_u32(&o, n);
+		xdr_put_u32(&o, VXI_ABORT_PORT);
+		xdr_put_u32(&o, VXI_MAX_DATA);
+		break;
 	case DEVICE_WRITE:
 		xdr_put_u32(&o, n);
 		break;
@@ -200,101 +229,153 @@ static bool lock_conflict(const link_t *l)
 	return false;
 }
 
-static void destroy_link(link_t *l)
+/* a message left open over several calls ends here: gpib_bus unaddresses the instrument */
+static void end_message(link_t *l)
 {
-	if (l == s_holder) { /* its message ends here: gpib_bus unaddresses the instrument */
+	if (l == s_holder) {
 		s_holder = NULL;
 		gpib_abort(&l->conn->job);
 	}
+}
+
+static void destroy_link(link_t *l)
+{
+	end_message(l);
 	l->used = false;
 }
 
-/* "inst0" is the instrument auto-ID found; "gpib0,PAD[,SAD]" (also hpib) any address, SAD 0-6 or 96-102 */
-static bool parse_device(const uint8_t *s, uint32_t n, uint8_t *addr)
+static bool all_in(const char *s, uint32_t n, char lo, char hi)
+{
+	for (uint32_t i = 0; i < n; i++)
+		if ((s[i] < lo) || (s[i] > hi))
+			return false;
+	return true;
+}
+
+/* b, n: the lower-case name up to its first comma */
+static bool interface_name(const char *b, uint32_t n)
+{
+	if ((n >= 4) && !strncmp(b, "gpib", 4)) /* gpib0 is the only one; gpib1... would be others (VXI-11.2 B.1.2) */
+		return all_in(&b[4], n - 4, '0', '0');
+	if ((n >= 4) && !strncmp(b, "hpib", 4)) /* hpib, hpib7: older HP names (E5810) */
+		return all_in(&b[4], n - 4, '0', '9');
+	if ((n == 5) && !strncmp(b, "inst0", 5)) /* R&S VISA and others: inst0,PAD */
+		return true;
+	uint32_t m = 0;
+	while ((m < sizeof(settings.vxi_intf)) && settings.vxi_intf[m])
+		m++;
+	if (!m || (m != n))
+		return false;
+	for (uint32_t i = 0; i < n; i++)
+		if ((char)(settings.vxi_intf[i] | 0x20) != b[i]) /* letters and digits only: | 0x20 lower-cases */
+			return false;
+	return true;
+}
+
+/* "inst0" is the instrument auto-ID found; "<interface>,PAD[,SAD]" any address, SAD 0-6 or 96-102, where the
+ * interface is gpib0, gpib, hpibN, inst0 or the name set by 'net vxi'.
+ * Returns ERR_NONE, ERR_ADDRESS (no such GPIB address) or ERR_NOT_ACCESSIBLE. */
+static uint32_t parse_device(const uint8_t *s, uint32_t n, uint8_t *addr)
 {
 	char b[DEVICE_NAME_MAX + 1];
 	unsigned v[2] = { 0, 0 }, nv = 0;
-	uint32_t i = 4;
+	uint32_t i = 0;
 
 	for (uint32_t k = 0; k < n; k++)
 		b[k] = (char)(((s[k] >= 'A') && (s[k] <= 'Z')) ? (s[k] + 32) : s[k]);
 	b[n] = '\0';
 
 	if (!strcmp(b, "inst0")) {
+		if (s_hold)
+			return ERR_NOT_ACCESSIBLE; /* the instrument search hasn't found it yet */
 		*addr = gpib_addr;
-		return true;
+		return ERR_NONE;
 	}
-	if ((n < 6) || (strncmp(b, "gpib", 4) && strncmp(b, "hpib", 4)))
-		return false;
-	while ((i < n) && (b[i] >= '0') && (b[i] <= '9')) /* interface number */
+	while ((i < n) && (b[i] != ','))
 		i++;
+	if (!interface_name(b, i))
+		return ERR_NOT_ACCESSIBLE;
 	while ((i < n) && (b[i] == ',') && (nv < 2)) {
 		bool digits = false;
 		for (i++; (i < n) && (b[i] >= '0') && (b[i] <= '9') && (v[nv] < 1000u); i++, digits = true)
 			v[nv] = v[nv] * 10u + (unsigned)(b[i] - '0');
 		if (!digits)
-			return false;
+			return ERR_NOT_ACCESSIBLE;
 		nv++;
 	}
-	if ((i != n) || (nv == 0) || (v[0] > 30u))
-		return false;
+	if ((i != n) || (nv == 0))
+		return ERR_NOT_ACCESSIBLE;
 	if (nv == 2) {
-		if ((v[1] >= 96u) && (v[1] <= 102u))
+		if ((v[1] >= 96u) && (v[1] <= 126u))
 			v[1] -= 96u;
-		if (v[1] > 6u)
-			return false;
-		v[0] |= (v[1] + 1u) << 5;
+		if (v[1] > 30u)
+			return ERR_ADDRESS;
+		if (v[1] > 6u) /* a real address, but gpib-core's address byte holds only 0-6 */
+			return ERR_NOT_ACCESSIBLE;
 	}
+	if ((v[0] == 0u) || (v[0] > 30u)) /* 0 is the adapter's own address */
+		return ERR_ADDRESS;
+	if (nv == 2)
+		v[0] |= (v[1] + 1u) << 5;
 	*addr = (uint8_t)v[0];
-	return true;
+	return ERR_NONE;
 }
 
 /* --- core channel ----------------------------------------------------------------------------------- */
+
+static void start_call(vxi_conn_t *c);
+
+static uint32_t new_lid(void)
+{
+	if (++s_next_lid == 0) /* 0 is never a link: pyvisa-py takes it for none */
+		s_next_lid = 1;
+	return s_next_lid;
+}
 
 static void create_link(vxi_conn_t *c, xdr_in_t *in)
 {
 	(void)xdr_u32(in); /* clientId */
 	bool lock = xdr_u32(in) != 0;
-	(void)xdr_u32(in); /* lock_timeout: a lock held elsewhere fails at once */
+	uint32_t lock_timeout = xdr_u32(in);
 	uint32_t n;
-	const uint8_t *name = xdr_opaque(in, &n, DEVICE_NAME_MAX);
+	const uint8_t *name = xdr_opaque(in, &n, RX_MAX);
 	if (in->err) {
 		reply_status(c, GARBAGE_ARGS);
 		return;
 	}
 
-	uint32_t err = ERR_NONE, lid = 0;
-	uint8_t addr;
+	uint8_t addr = 0;
+	uint32_t err = (n > DEVICE_NAME_MAX) ? ERR_NOT_ACCESSIBLE : parse_device(name, n, &addr);
 	link_t *l = NULL;
-	if (!parse_device(name, n, &addr)) {
-		err = ERR_NOT_ACCESSIBLE;
-	} else {
-		for (unsigned i = 0; (i < VXI_MAX_LINKS) && !l; i++)
-			if (!s_links[i].used)
-				l = &s_links[i];
-		if (!l) {
-			err = ERR_RESOURCES;
-		} else {
-			*l = (link_t){ .used = true, .addr = addr, .id = ++s_next_lid, .conn = c };
-			if (lock && lock_conflict(l)) {
-				l->used = false;
-				err = ERR_LOCKED;
-			} else {
-				l->locked = lock;
-				lid = l->id;
-			}
-		}
+	for (unsigned i = 0; !err && (i < VXI_MAX_LINKS) && !l; i++)
+		if (!s_links[i].used)
+			l = &s_links[i];
+	if (!err && !l)
+		err = ERR_RESOURCES;
+	if (err) {
+		reply_result(c, err, 0, 0);
+		return;
 	}
 
-	xdr_out_t o = begin_reply(c->tx, TX_MAX, c->xid, ACCEPT_SUCCESS, true);
-	xdr_put_u32(&o, err);
-	xdr_put_u32(&o, lid);
-	xdr_put_u32(&o, VXI_ABORT_PORT);
-	xdr_put_u32(&o, VXI_MAX_DATA);
-	end_reply(c, &o);
+	*l = (link_t){ .used = true, .addr = addr, .id = new_lid(), .conn = c };
+	c->link = l;
+	if (!lock) {
+		reply_result(c, ERR_NONE, l->id, 0);
+		return;
+	}
+	if (lock_conflict(l)) {
+		if (!lock_timeout) {
+			l->used = false;
+			reply_result(c, ERR_LOCKED, 0, 0);
+			return;
+		}
+		c->lock_forever = lock_timeout >= FOREVER;
+		c->lock_deadline = board_millis() + lock_timeout; /* the client doesn't know the new link yet */
+		c->stage = ST_WAIT_LOCK;
+		return;
+	}
+	start_call(c);
 }
-
-static void start_call(vxi_conn_t *c);
 
 /* a call on a link: checks the lock, then runs (or waits for the bus) */
 static void link_call(vxi_conn_t *c, uint32_t lid, uint32_t flags, uint32_t lock_timeout, uint32_t io_timeout)
@@ -307,8 +388,13 @@ static void link_call(vxi_conn_t *c, uint32_t lid, uint32_t flags, uint32_t lock
 	c->link = l;
 	c->flags = flags;
 	c->aborted = false;
-	c->io_forever = io_timeout >= FOREVER;
-	c->io_deadline = board_millis() + (c->io_forever ? 0 : io_timeout);
+	c->io_expired = false;
+	c->io_timeout = io_timeout;
+	c->lock_forever = lock_timeout >= FOREVER;
+	if ((c->proc == DEVICE_LOCK) && l->locked) { /* VXI-11 B.6.72 */
+		reply_result(c, ERR_LOCKED, 0, 0);
+		return;
+	}
 	if (lock_conflict(l)) {
 		if (!(flags & FLAG_WAITLOCK) || !lock_timeout) {
 			reply_result(c, ERR_LOCKED, 0, 0);
@@ -321,19 +407,33 @@ static void link_call(vxi_conn_t *c, uint32_t lid, uint32_t flags, uint32_t lock
 	start_call(c);
 }
 
+/* the lock is free: io_timeout counts from here (VXI-11 Obs. B.4.5) */
 static void start_call(vxi_conn_t *c)
 {
+	c->io_forever = c->io_timeout >= FOREVER;
+	c->io_deadline = board_millis() + (c->io_forever ? 0 : c->io_timeout);
 	switch (c->proc) {
-	case DEVICE_REMOTE:
-		gpib_ren(true);
-		reply_result(c, ERR_NONE, 0, 0);
-		break;
+	case CREATE_LINK:
 	case DEVICE_LOCK:
+		if (s_holder && (s_holder != c->link) && (s_holder->addr == c->link->addr))
+			end_message(s_holder); /* its link is locked out now, and would hold the bus forever */
 		c->link->locked = true;
-		reply_result(c, ERR_NONE, 0, 0);
+		reply_result(c, ERR_NONE, c->link->id, 0);
+		break;
+	case DEVICE_READ:
+		if (!c->rsize) /* requestSize 0: done without touching the bus (VXI-11 B.6.23) */
+			reply_result(c, ERR_NONE, 0, REASON_REQCNT);
+		else
+			c->stage = ST_WAIT_BUS;
 		break;
 	case DEVICE_READSTB:
 		c->stage = ST_WAIT_PRIO;
+		break;
+	case DEVICE_WRITE:
+		if (!c->wlen) /* no device action (VXI-11 Obs. B.6.6) */
+			reply_result(c, ERR_NONE, 0, 0);
+		else
+			c->stage = ST_WAIT_BUS;
 		break;
 	default:
 		c->stage = ST_WAIT_BUS;
@@ -349,13 +449,20 @@ static void core_call(vxi_conn_t *c, xdr_in_t *in)
 	case CREATE_LINK:
 		create_link(c, in);
 		return;
-	case DEVICE_WRITE:
+	case DEVICE_WRITE: {
 		lid = xdr_u32(in);
 		io_tmo = xdr_u32(in);
 		lock_tmo = xdr_u32(in);
 		flags = xdr_u32(in);
+		xdr_in_t peek = *in;
+		if (!in->err && (xdr_u32(&peek) > VXI_MAX_DATA)) { /* more than maxRecvSize: error 5, nothing sent */
+			link_t *l = find_link(lid);
+			reply_result(c, (!l || (l->conn != c)) ? ERR_INVALID_LINK : ERR_PARAMETER, 0, 0);
+			return;
+		}
 		c->wdata = xdr_opaque(in, &c->wlen, VXI_MAX_DATA);
 		break;
+	}
 	case DEVICE_READ:
 		lid = xdr_u32(in);
 		c->rsize = xdr_u32(in);
@@ -396,11 +503,23 @@ static void core_call(vxi_conn_t *c, xdr_in_t *in)
 		}
 		return;
 	}
-	case DEVICE_ENABLE_SRQ: /* no interrupt channel: VISA polls the status byte instead */
-	case DEVICE_DOCMD:
+	case DEVICE_ENABLE_SRQ: /* no interrupt channel yet: 8 rather than a 0 that promises SRQ events */
+	case DEVICE_DOCMD: {
+		link_t *l = find_link(xdr_u32(in));
+		if (in->err)
+			reply_status(c, GARBAGE_ARGS);
+		else
+			reply_result(c, (!l || (l->conn != c)) ? ERR_INVALID_LINK : ERR_NOT_SUPPORTED, 0, 0);
+		return;
+	}
 	case CREATE_INTR_CHAN:
-	case DESTROY_INTR_CHAN:
 		reply_result(c, ERR_NOT_SUPPORTED, 0, 0);
+		return;
+	case DESTROY_INTR_CHAN: /* there is none */
+		reply_result(c, ERR_NO_CHANNEL, 0, 0);
+		return;
+	case 0: /* NULL procedure */
+		reply_empty(c);
 		return;
 	default:
 		reply_status(c, PROC_UNAVAIL);
@@ -410,6 +529,8 @@ static void core_call(vxi_conn_t *c, xdr_in_t *in)
 		reply_status(c, GARBAGE_ARGS);
 		return;
 	}
+	if ((io_tmo >= FOREVER) && (c->proc != DEVICE_LOCK)) /* device_lock has no I/O */
+		io_tmo = INFINITE_IO_MS;
 	link_call(c, lid, flags, lock_tmo, io_tmo);
 }
 
@@ -418,8 +539,7 @@ static void core_call(vxi_conn_t *c, xdr_in_t *in)
 static void abort_call(vxi_conn_t *c, xdr_in_t *in)
 {
 	if (c->proc == 0) { /* NULL procedure */
-		xdr_out_t o = begin_reply(c->tx, TX_MAX, c->xid, ACCEPT_SUCCESS, true);
-		end_reply(c, &o);
+		reply_empty(c);
 		return;
 	}
 	if (c->proc != DEVICE_ABORT) {
@@ -433,10 +553,10 @@ static void abort_call(vxi_conn_t *c, xdr_in_t *in)
 	}
 	if (l) {
 		vxi_conn_t *t = l->conn;
-		if ((t->link == l) && (t->stage != ST_IDLE)) {
+		if ((t->link == l) && (t->stage != ST_IDLE) && (t->proc != CREATE_LINK)) { /* create_link: not abortable */
 			t->aborted = true;
 			if (t->stage == ST_JOB)
-				gpib_abort(&t->job); /* vxi_task() replies once the bus let go */
+				gpib_abort(cur_job(t)); /* vxi_task() replies once the bus let go */
 			else
 				reply_result(t, ERR_ABORT, 0, 0);
 		}
@@ -452,9 +572,26 @@ static uint32_t getport(xdr_in_t *in)
 {
 	uint32_t prog = xdr_u32(in), vers = xdr_u32(in), prot = xdr_u32(in);
 	(void)xdr_u32(in); /* port: ignored */
+	if (prog == PMAP_PROG)
+		return ((vers == PMAP_VERS) && ((prot == IPPROTO_TCP) || (prot == IPPROTO_UDP))) ? VXI_PORTMAP_PORT : 0;
 	if ((vers != VXI_VERS) || (prot != IPPROTO_TCP))
 		return 0;
 	return (prog == CORE_PROG) ? VXI_CORE_PORT : (prog == ABORT_PROG) ? VXI_ABORT_PORT : 0;
+}
+
+/* PMAPPROC_DUMP's list (rpcinfo -p) */
+static void put_dump(xdr_out_t *o)
+{
+	static const uint32_t map[][4] = {
+		{ PMAP_PROG, PMAP_VERS, IPPROTO_TCP, VXI_PORTMAP_PORT }, { PMAP_PROG, PMAP_VERS, IPPROTO_UDP, VXI_PORTMAP_PORT },
+		{ CORE_PROG, VXI_VERS, IPPROTO_TCP, VXI_CORE_PORT },     { ABORT_PROG, VXI_VERS, IPPROTO_TCP, VXI_ABORT_PORT },
+	};
+	for (unsigned i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+		xdr_put_u32(o, 1); /* an entry follows */
+		for (unsigned k = 0; k < 4; k++)
+			xdr_put_u32(o, map[i][k]);
+	}
+	xdr_put_u32(o, 0);
 }
 
 /* --- calls ------------------------------------------------------------------------------------------ */
@@ -517,7 +654,7 @@ static void serve(vxi_conn_t *c)
 		core_call(c, &in);
 	} else if (c->ch == VXI_CH_ABORT) {
 		abort_call(c, &in);
-	} else if ((k.proc == PMAP_NULL) || (k.proc == PMAP_GETPORT)) {
+	} else if ((k.proc == PMAP_NULL) || (k.proc == PMAP_GETPORT) || (k.proc == PMAP_DUMP)) {
 		uint32_t port = (k.proc == PMAP_GETPORT) ? getport(&in) : 0;
 		if (in.err) {
 			reply_status(c, GARBAGE_ARGS);
@@ -526,6 +663,8 @@ static void serve(vxi_conn_t *c)
 		xdr_out_t o = begin_reply(c->tx, TX_MAX, c->xid, ACCEPT_SUCCESS, true);
 		if (k.proc == PMAP_GETPORT)
 			xdr_put_u32(&o, port);
+		else if (k.proc == PMAP_DUMP)
+			put_dump(&o);
 		end_reply(c, &o);
 	} else {
 		reply_status(c, PROC_UNAVAIL);
@@ -545,7 +684,8 @@ uint32_t vxi_udp(const uint8_t *req, uint32_t len, uint8_t *resp, uint32_t max)
 		return o.err ? 0 : o.len;
 	}
 	uint32_t stat = (k.prog != PMAP_PROG) ? PROG_UNAVAIL : (k.vers != PMAP_VERS) ? PROG_MISMATCH :
-	                ((k.proc != PMAP_NULL) && (k.proc != PMAP_GETPORT)) ? PROC_UNAVAIL : ACCEPT_SUCCESS;
+	                ((k.proc != PMAP_NULL) && (k.proc != PMAP_GETPORT) && (k.proc != PMAP_DUMP)) ? PROC_UNAVAIL :
+	                ACCEPT_SUCCESS;
 	uint32_t port = ((stat == ACCEPT_SUCCESS) && (k.proc == PMAP_GETPORT)) ? getport(&in) : 0;
 	if (in.err)
 		stat = GARBAGE_ARGS;
@@ -555,6 +695,8 @@ uint32_t vxi_udp(const uint8_t *req, uint32_t len, uint8_t *resp, uint32_t max)
 		xdr_put_u32(&o, PMAP_VERS);
 	} else if ((stat == ACCEPT_SUCCESS) && (k.proc == PMAP_GETPORT)) {
 		xdr_put_u32(&o, port);
+	} else if ((stat == ACCEPT_SUCCESS) && (k.proc == PMAP_DUMP)) {
+		put_dump(&o);
 	}
 	return o.err ? 0 : o.len;
 }
@@ -563,10 +705,10 @@ uint32_t vxi_udp(const uint8_t *req, uint32_t len, uint8_t *resp, uint32_t max)
 
 static bool start_job(vxi_conn_t *c)
 {
-	gpib_job_t *j = &c->job;
+	gpib_job_t *j = cur_job(c);
 	uint32_t left = (c->io_forever || expired(c->io_deadline)) ? 0 : (c->io_deadline - board_millis());
 
-	*j = (gpib_job_t){ .addr = c->link->addr, .timeout_ms = (uint16_t)((left > 65535u) ? 65535u : left) };
+	*j = (gpib_job_t){ .addr = c->link->addr, .timeout_ms = left };
 	if (!c->io_forever && !j->timeout_ms)
 		j->timeout_ms = 1;
 	switch (c->proc) {
@@ -593,6 +735,9 @@ static bool start_job(vxi_conn_t *c)
 	case DEVICE_CLEAR:
 		j->op = GPIB_OP_SDC;
 		break;
+	case DEVICE_REMOTE: /* VXI-11.2 B.4.9: SET RWLS */
+		j->op = GPIB_OP_REMOTE;
+		break;
 	default: /* DEVICE_LOCAL */
 		j->op = GPIB_OP_GTL;
 		break;
@@ -609,7 +754,7 @@ static bool start_job(vxi_conn_t *c)
 
 static void job_done(vxi_conn_t *c)
 {
-	gpib_job_t *j = &c->job;
+	gpib_job_t *j = cur_job(c);
 	uint32_t err = (j->status == GPIB_OK) ? ERR_NONE : (j->status == GPIB_TIMEOUT) ? ERR_IO_TIMEOUT :
 	               (j->status == GPIB_ABORTED) ? ERR_ABORT : ERR_IO;
 	uint32_t reason = 0;
@@ -619,6 +764,8 @@ static void job_done(vxi_conn_t *c)
 		board_led_busy(false);
 		s_holder = gpib_holds_bus(GPIB_OWNER_VXI) ? c->link : NULL;
 	}
+	if (c->io_expired && (err == ERR_ABORT))
+		err = ERR_IO_TIMEOUT;
 	if (c->aborted)
 		err = ERR_ABORT;
 	if (c->proc == DEVICE_READ) {
@@ -637,7 +784,7 @@ static void job_done(vxi_conn_t *c)
 /* the next connection waiting for the bus, round robin; a holder's own link goes first */
 static void grant_bus(void)
 {
-	if (s_bus)
+	if (s_bus || s_hold)
 		return;
 	for (unsigned k = 0; k < VXI_MAX_CONNS; k++) {
 		vxi_conn_t *c = &s_conns[(s_rr + k) % VXI_MAX_CONNS];
@@ -665,6 +812,12 @@ void vxi_init(void)
 	memset(s_links, 0, sizeof(s_links));
 	s_bus = NULL;
 	s_holder = NULL;
+	s_hold = false;
+}
+
+void vxi_hold_bus(bool hold)
+{
+	s_hold = hold;
 }
 
 vxi_conn_t *vxi_open(vxi_channel_t ch)
@@ -681,6 +834,16 @@ vxi_conn_t *vxi_open(vxi_channel_t ch)
 	return NULL;
 }
 
+/* a record too big for rx: only a device_write is read on (its data discarded, then error 5), anything else is
+ * garbage */
+static bool oversized_write(const vxi_conn_t *c)
+{
+	xdr_in_t in = { .p = c->rx, .len = c->rx_len };
+	call_t k;
+	return parse_call(&in, &k) && (c->ch == VXI_CH_CORE) && (k.rpcvers == 2) && (k.prog == CORE_PROG) &&
+	       (k.vers == VXI_VERS) && (k.proc == DEVICE_WRITE);
+}
+
 uint32_t vxi_rx(vxi_conn_t *c, const uint8_t *data, uint32_t len)
 {
 	uint32_t used = 0;
@@ -693,15 +856,21 @@ uint32_t vxi_rx(vxi_conn_t *c, const uint8_t *data, uint32_t len)
 				             ((uint32_t)c->mark[2] << 8) | c->mark[3];
 				c->frag_last = (v >> 31) != 0;
 				c->frag_left = v & 0x7FFFFFFFu;
-				if (c->frag_left > RX_MAX - c->rx_len)
+				if (c->frag_left > DISCARD_MAX) /* not RPC (an HTTP "GET " reads as 1.2 GB) */
 					c->failed = true;
 			}
 		} else {
-			uint32_t n = len - used;
+			uint32_t n = len - used, keep = RX_MAX - c->rx_len;
 			if (n > c->frag_left)
 				n = c->frag_left;
-			memcpy(&c->rx[c->rx_len], &data[used], n);
-			c->rx_len += n;
+			if (keep > n)
+				keep = n;
+			memcpy(&c->rx[c->rx_len], &data[used], keep);
+			c->rx_len += keep;
+			if ((keep < n) && !c->overflow) {
+				c->overflow = true;
+				c->failed = !oversized_write(c);
+			}
 			c->frag_left -= n;
 			used += n;
 		}
@@ -737,7 +906,7 @@ bool vxi_failed(const vxi_conn_t *c)
 void vxi_close(vxi_conn_t *c)
 {
 	if (c->stage == ST_JOB) {
-		gpib_abort(&c->job);
+		gpib_abort(cur_job(c));
 		if (s_bus == c) {
 			s_bus = NULL;
 			board_led_busy(false);
@@ -757,21 +926,28 @@ void vxi_task(void)
 			continue;
 		switch (c->stage) {
 		case ST_WAIT_LOCK:
-			if (!lock_conflict(c->link))
+			if (!lock_conflict(c->link)) {
 				start_call(c);
-			else if (expired(c->lock_deadline))
+			} else if (!c->lock_forever && expired(c->lock_deadline)) {
+				if (c->proc == CREATE_LINK) /* no link created (B.6.7) */
+					c->link->used = false;
 				reply_result(c, ERR_LOCKED, 0, 0);
+			}
 			break;
 		case ST_WAIT_BUS:
 		case ST_WAIT_PRIO:
 			if (!c->io_forever && expired(c->io_deadline))
 				reply_result(c, ERR_IO_TIMEOUT, 0, 0);
-			else if ((c->stage == ST_WAIT_PRIO) && start_job(c))
+			else if ((c->stage == ST_WAIT_PRIO) && !s_hold && start_job(c))
 				c->stage = ST_JOB;
 			break;
 		case ST_JOB:
-			if (c->job.status != GPIB_PENDING)
+			if (cur_job(c)->status != GPIB_PENDING) {
 				job_done(c);
+			} else if (!c->io_forever && !c->io_expired && expired(c->io_deadline + JOB_GRACE_MS)) {
+				c->io_expired = true; /* queued behind another front end's message, or started late */
+				gpib_abort(cur_job(c));
+			}
 			break;
 		case ST_IDLE:
 			break;

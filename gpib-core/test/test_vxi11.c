@@ -7,10 +7,12 @@
 #include "gpib_bus.h"
 #include "gpib_sim.h"
 #include "board.h"
+#include "settings.h"
 
 /* --- fakes -------------------------------------------------------------------------------------------- */
 
 uint8_t gpib_addr = 5;
+settings_t settings;
 void board_led_busy(bool busy) { (void)busy; }
 
 /* --- RPC client ----------------------------------------------------------------------------------------- */
@@ -20,9 +22,9 @@ void board_led_busy(bool busy) { (void)busy; }
 #define PMAP  100000u
 
 enum { CREATE_LINK = 10, WRITE, READ, READSTB, TRIGGER, CLEAR, REMOTE, LOCAL, LOCK, UNLOCK, ENABLE_SRQ,
-       DOCMD = 22, DESTROY_LINK, CREATE_INTR_CHAN = 25 };
+       DOCMD = 22, DESTROY_LINK, CREATE_INTR_CHAN = 25, DESTROY_INTR_CHAN };
 
-static uint8_t  s_req[4096], s_rep[4096];
+static uint8_t  s_req[8192], s_rep[4096];
 static uint32_t s_xid = 100;
 
 static xdr_out_t call(uint32_t prog, uint32_t vers, uint32_t proc)
@@ -131,21 +133,32 @@ static xdr_in_t reply(vxi_conn_t *c)
 	return in;
 }
 
-static uint32_t create_link(vxi_conn_t *c, const char *dev, bool lock, uint32_t *err)
+static void send_create_link(vxi_conn_t *c, const char *dev, bool lock, uint32_t lock_tmo)
 {
 	xdr_out_t o = call(CORE, 1, CREATE_LINK);
 	xdr_put_u32(&o, 1234);
 	xdr_put_u32(&o, lock);
-	xdr_put_u32(&o, 0);
+	xdr_put_u32(&o, lock_tmo);
 	xdr_put_opaque(&o, dev, (uint32_t)strlen(dev));
 	send(c, &o);
+}
+
+static uint32_t create_link_reply(vxi_conn_t *c, uint32_t *err)
+{
 	xdr_in_t in = reply(c);
 	*err = xdr_u32(&in);
 	uint32_t lid = xdr_u32(&in);
 	assert(xdr_u32(&in) == VXI_ABORT_PORT);
 	assert(xdr_u32(&in) == VXI_MAX_DATA);
 	assert(!in.err && in.pos == in.len);
+	assert(*err || lid);
 	return lid;
+}
+
+static uint32_t create_link(vxi_conn_t *c, const char *dev, bool lock, uint32_t *err)
+{
+	send_create_link(c, dev, lock, 0);
+	return create_link_reply(c, err);
 }
 
 static uint32_t link_ok(vxi_conn_t *c, const char *dev)
@@ -295,10 +308,30 @@ static void test_portmap(void)
 	send(c, &o);
 	reply_stat(c, &stat);
 	assert(stat == 1);
-	o = call(PMAP, 2, 4); /* DUMP: not served */
+	o = call(PMAP, 2, 5); /* CALLIT: not served */
 	send(c, &o);
 	reply_stat(c, &stat);
 	assert(stat == 3);
+
+	o = call(PMAP, 2, 3); /* the portmapper's own port */
+	xdr_put_u32(&o, PMAP);
+	xdr_put_u32(&o, 2);
+	xdr_put_u32(&o, 17);
+	xdr_put_u32(&o, 0);
+	send(c, &o);
+	in = reply(c);
+	assert(xdr_u32(&in) == 111);
+
+	o = call(PMAP, 2, 4); /* DUMP: four entries */
+	send(c, &o);
+	in = reply(c);
+	int entries = 0;
+	while (xdr_u32(&in) == 1) {
+		uint32_t prog = xdr_u32(&in), vers = xdr_u32(&in), prot = xdr_u32(&in), port = xdr_u32(&in);
+		assert((prog != CORE) || ((vers == 1) && (prot == 6) && (port == VXI_CORE_PORT)));
+		entries++;
+	}
+	assert(entries == 4 && !in.err && in.pos == in.len);
 	vxi_close(c);
 }
 
@@ -362,6 +395,26 @@ static void test_write_read(void)
 	assert(write_end(c, lid, "CD\n") == 0);
 	assert(dev_got(d, "ABCD\n") && !d->in_eoi[1] && d->in_eoi[4] && d->messages == 1);
 
+	/* nothing to write: no bus action */
+	uint16_t ncmds = d->ncmds;
+	assert(write_end(c, lid, "") == 0 && d->ncmds == ncmds && dev_got(d, "ABCD\n"));
+
+	/* more than maxRecvSize: error 5, nothing sent, the connection lives on (1500 B fits rx, 5000 B doesn't) */
+	static char big[5001];
+	uint32_t sizes[] = { 1025, 1500, 5000 };
+	for (int i = 0; i < 3; i++) {
+		memset(big, 'x', sizes[i]);
+		big[sizes[i]] = '\0';
+		send_write(c, lid, big, 8, 0);
+		xdr_in_t in = reply(c);
+		assert(xdr_u32(&in) == 5 && xdr_u32(&in) == 0 && !vxi_failed(c));
+		send_write(c, 999, big, 8, 0);
+		in = reply(c);
+		assert(xdr_u32(&in) == 4 && !vxi_failed(c));
+	}
+	assert(dev_got(d, "ABCD\n"));
+	assert(write_end(c, lid, "E\n") == 0 && dev_got(d, "ABCD\nE\n"));
+
 	assert(simple(c, DESTROY_LINK, lid) == 0);
 	assert(simple(c, DESTROY_LINK, lid) == 4);
 	vxi_close(c);
@@ -422,16 +475,41 @@ static void test_addresses(void)
 	assert(simple(c, DESTROY_LINK, l2) == 0);
 	l2 = link_ok(c, "hpib,9,2");
 	assert(write_end(c, l2, "C\n") == 0 && dev_got(b, "B\nC\n"));
+	assert(simple(c, DESTROY_LINK, l2) == 0);
 
-	const char *bad[] = { "inst1", "gpib0", "gpib0,", "gpib0,31", "gpib0,7,7", "gpib0,7x", "com1", "" };
+	/* other interface names: inst0,PAD (R&S VISA), hpib7, and one set with 'net vxi' */
+	const char *names[] = { "inst0,9,2", "HPIB7,9,2", "Ext1,9,2" };
+	strcpy(settings.vxi_intf, "eXT1");
+	for (int i = 0; i < 3; i++) {
+		l2 = link_ok(c, names[i]);
+		b->in_len = 0;
+		assert(write_end(c, l2, "D\n") == 0 && dev_got(b, "D\n"));
+		assert(simple(c, DESTROY_LINK, l2) == 0);
+	}
+	assert(create_link(c, "ext,9", false, &err) == 0 && err == 3);
+	assert(create_link(c, "ext12,9", false, &err) == 0 && err == 3);
+	assert(create_link(c, "ext1", false, &err) == 0 && err == 3); /* an interface link: not yet */
+	memset(settings.vxi_intf, 0, sizeof(settings.vxi_intf));
+	assert(create_link(c, "ext1,9", false, &err) == 0 && err == 3);
+	l2 = link_ok(c, "gpib0,9,2");
+
+	const char *bad[] = { "inst1", "gpib0", "gpib0,", "gpib1,5", "gpib0,7,7", "gpib0,7x", "com1", "", "inst0,",
+	                      "inst00,5", ",5",
+	                      "gpib0,1234567890123456789012345678901234567890123456789012345678901234567890" };
 	for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
 		assert(create_link(c, bad[i], false, &err) == 0 && err == 3);
 	}
+	const char *invalid[] = { "gpib0,31", "gpib0,7,31", "gpib0,7,127" }; /* no such GPIB address */
+	for (unsigned i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		assert(create_link(c, invalid[i], false, &err) == 0 && err == 21);
+	}
+	link_ok(c, "gpib00,7,96"); /* interface 0 written "00", SAD 0 written 96 */
 	assert(write_end(c, 999, "X") == 4);
 
-	/* links run out */
-	link_ok(c, "inst0");
-	link_ok(c, "inst0");
+	/* links run out: at least 14 (VXI-11.2 B.4) */
+	for (int i = 3; i < VXI_MAX_LINKS; i++)
+		link_ok(c, "inst0");
+	assert(VXI_MAX_LINKS >= 14);
 	assert(create_link(c, "inst0", false, &err) == 0 && err == 9);
 
 	/* another connection can't use this one's links */
@@ -456,16 +534,35 @@ static void test_control(void)
 	d->status = 0x42;
 	d->srq = true;
 	assert(generic(c, READSTB, lid, &stb) == 0 && stb == 0x42);
+	d->ncmds = 0;
 	assert(generic(c, TRIGGER, lid, NULL) == 0 && d->get == 1);
+	assert(d->ncmds == 4 && d->cmds[0] == 0x3F && d->cmds[1] == 0x25 && d->cmds[2] == 0x08); /* UNL first */
 	assert(generic(c, CLEAR, lid, NULL) == 0 && d->sdc == 1);
 	assert(generic(c, LOCAL, lid, NULL) == 0 && d->gtl == 1);
-	assert(generic(c, REMOTE, lid, NULL) == 0);
+	d->ncmds = 0;
+	assert(generic(c, REMOTE, lid, NULL) == 0); /* SET RWLS: the instrument is listen-addressed */
+	assert(d->ncmds == 3 && d->cmds[0] == 0x3F && d->cmds[1] == 0x25 && d->cmds[2] == 0x3F);
 	assert(generic(c, ENABLE_SRQ, lid, NULL) == 8);
+	assert(generic(c, ENABLE_SRQ, 999, NULL) == 4);
 
 	xdr_out_t o = call(CORE, 1, DOCMD);
+	xdr_put_u32(&o, lid);
 	send(c, &o);
 	xdr_in_t in = reply(c);
 	assert(xdr_u32(&in) == 8 && xdr_u32(&in) == 0 && in.pos == in.len);
+	o = call(CORE, 1, DOCMD);
+	xdr_put_u32(&o, 999);
+	send(c, &o);
+	in = reply(c);
+	assert(xdr_u32(&in) == 4);
+	o = call(CORE, 1, DESTROY_INTR_CHAN);
+	send(c, &o);
+	in = reply(c);
+	assert(xdr_u32(&in) == 6 && in.pos == in.len);
+	o = call(CORE, 1, 0); /* NULL */
+	send(c, &o);
+	in = reply(c);
+	assert(in.pos == in.len);
 	o = call(CORE, 1, 99);
 	send(c, &o);
 	uint32_t stat;
@@ -487,6 +584,7 @@ static void test_locks(void)
 
 	assert(simple(a, UNLOCK, la) == 12);
 	assert(lock(a, la, 0, 0) == 0);
+	assert(lock(a, la, 0, 0) == 11); /* this link has it already (B.6.72) */
 	assert(lock(b, lb, 0, 0) == 11);
 	assert(write_end(b, lb, "X\n") == 11);
 	assert(create_link(b, "inst0", true, &err) == 0 && err == 11);
@@ -506,6 +604,32 @@ static void test_locks(void)
 	in = reply(b);
 	assert(xdr_u32(&in) == 0 && dev_got(d, "A\nB\n"));
 
+	/* the time spent waiting for the lock doesn't count against io_timeout (2 s here) */
+	assert(lock(a, la, 0, 0) == 0);
+	send_write(b, lb, "C\n", 9, 100000);
+	spin(100);
+	sim_now_us += 5000000;
+	spin(100);
+	assert(!reply_ready(b));
+	assert(simple(a, UNLOCK, la) == 0);
+	in = reply(b);
+	assert(xdr_u32(&in) == 0 && dev_got(d, "A\nB\nC\n"));
+
+	/* create_link with lockDevice waits up to lock_timeout for the lock */
+	assert(lock(a, la, 0, 0) == 0);
+	t0 = board_millis();
+	send_create_link(b, "inst0", true, 50);
+	assert(create_link_reply(b, &err) == 0 && err == 11 && (board_millis() - t0) >= 50);
+	send_create_link(b, "inst0", true, 100000);
+	spin(1000);
+	assert(!reply_ready(b));
+	assert(simple(a, UNLOCK, la) == 0);
+	uint32_t lc = create_link_reply(b, &err);
+	assert(err == 0 && lc);
+	assert(lock(a, la, 0, 0) == 11); /* b's new link holds it */
+	assert(simple(b, UNLOCK, lc) == 0);
+	assert(simple(b, DESTROY_LINK, lc) == 0);
+
 	/* a lock dies with its link */
 	assert(lock(a, la, 0, 0) == 0);
 	assert(simple(a, DESTROY_LINK, la) == 0);
@@ -524,6 +648,26 @@ static void test_timeout_and_abort(void)
 
 	send_read(c, lid, 100, 50, -1);
 	assert(read_reply(c, data, &reason) == 15 && !data[0]);
+
+	/* io_timeout past 65.535 s (the bus job's old 16-bit limit) */
+	uint32_t t0 = board_millis();
+	send_read(c, lid, 100, 70000, -1);
+	spin(100);
+	sim_now_us += 66000000;
+	spin(100);
+	assert(!reply_ready(c));
+	sim_now_us += 5000000;
+	assert(read_reply(c, data, &reason) == 15 && (board_millis() - t0) >= 70000);
+
+	/* an infinite io_timeout (pyvisa-py's timeout=None) ends after 120 s, as on the E5810 */
+	t0 = board_millis();
+	send_read(c, lid, 100, 0xFFFFFFFFu, -1);
+	spin(100);
+	sim_now_us += 110000000;
+	spin(100);
+	assert(!reply_ready(c));
+	sim_now_us += 11000000;
+	assert(read_reply(c, data, &reason) == 15 && (board_millis() - t0) >= 120000);
 
 	send_read(c, lid, 100, 100000, -1);
 	spin(2000);
@@ -582,6 +726,139 @@ static void test_bus_sharing(void)
 	vxi_close(cb);
 }
 
+/* VXI-11 listens from power-on: until the instrument search ends, calls wait and nothing reaches the bus */
+static void test_hold(void)
+{
+	setup();
+	sim_dev_t *d = sim_add(6, -1);
+	vxi_hold_bus(true);
+	vxi_conn_t *c = vxi_open(VXI_CH_CORE);
+	uint32_t err, lid = link_ok(c, "gpib0,6"), stb;
+	assert(create_link(c, "inst0", false, &err) == 0 && err == 3);
+
+	send_write(c, lid, "A\n", 8, 0);
+	spin(20000);
+	assert(!reply_ready(c) && d->in_len == 0 && d->ncmds == 0);
+	vxi_hold_bus(false);
+	xdr_in_t in = reply(c);
+	assert(xdr_u32(&in) == 0 && dev_got(d, "A\n"));
+
+	vxi_hold_bus(true); /* a serial poll waits too, and io_timeout still runs */
+	xdr_out_t o = call(CORE, 1, READSTB);
+	xdr_put_u32(&o, lid);
+	xdr_put_u32(&o, 0);
+	xdr_put_u32(&o, 0);
+	xdr_put_u32(&o, 50);
+	send(c, &o);
+	in = reply(c);
+	assert(xdr_u32(&in) == 15);
+	vxi_hold_bus(false);
+	assert(generic(c, READSTB, lid, &stb) == 0);
+	vxi_close(c);
+}
+
+/* findings of the rule-by-rule check against VXI-11 (gpib-core/docs/vxi11-conformance.md) */
+static void test_conformance(void)
+{
+	uint32_t err, reason, stb;
+	char data[64];
+
+	/* create_link whose lock wait times out creates no link (B.6.7) */
+	setup();
+	sim_dev_t *d = sim_add(5, -1);
+	vxi_conn_t *a = vxi_open(VXI_CH_CORE), *b = vxi_open(VXI_CH_CORE);
+	uint32_t la = link_ok(a, "gpib0,5"), lb;
+	assert(lock(a, la, 0, 0) == 0);
+	for (int i = 0; i < VXI_MAX_LINKS; i++) {
+		send_create_link(b, "gpib0,5", true, 5);
+		assert(create_link_reply(b, &err) == 0 && err == 11);
+	}
+	link_ok(b, "gpib0,5");
+
+	/* an infinite lock_timeout waits (B.4.3) */
+	lb = link_ok(b, "gpib0,5");
+	xdr_out_t o = call(CORE, 1, LOCK);
+	xdr_put_u32(&o, lb);
+	xdr_put_u32(&o, 1);
+	xdr_put_u32(&o, 0xFFFFFFFFu);
+	send(b, &o);
+	spin(1000);
+	sim_now_us += 10000000;
+	spin(100);
+	assert(!reply_ready(b));
+	assert(simple(a, UNLOCK, la) == 0);
+	xdr_in_t in = reply(b);
+	assert(xdr_u32(&in) == 0);
+	assert(simple(b, UNLOCK, lb) == 0);
+
+	/* a lock on a device whose message another link left open ends that message */
+	assert(write_flags(a, la, "AB", 0) == 0);
+	assert(lock(b, lb, 0, 0) == 0);
+	assert(write_end(a, la, "C\n") == 11);
+	assert(write_end(b, lb, "X\n") == 0);
+	vxi_close(a);
+	vxi_close(b);
+
+	/* a serial poll mid-message, then destroy_link: the bus is free for the other front ends (B.6.9) */
+	setup();
+	d = sim_add(5, -1);
+	vxi_conn_t *c = vxi_open(VXI_CH_CORE);
+	uint32_t lid = link_ok(c, "gpib0,5");
+	sim_answer(d, "0123456789\n", true);
+	send_read(c, lid, 4, 2000, -1);
+	assert(read_reply(c, data, &reason) == 0 && reason == 1 && gpib_holds_bus(GPIB_OWNER_VXI));
+	assert(generic(c, READSTB, lid, &stb) == 0);
+	assert(simple(c, DESTROY_LINK, lid) == 0);
+	spin(1000);
+	gpib_job_t j = { .op = GPIB_OP_WRITE, .addr = 5, .flags = GPIB_EOI | GPIB_END, .buf = (uint8_t *)(uintptr_t)"X\n",
+	                 .len = 2, .timeout_ms = 1000 };
+	assert(gpib_submit(&j, GPIB_OWNER_TMC));
+	spin(20000);
+	assert(!gpib_holds_bus(GPIB_OWNER_VXI) && (j.status == GPIB_OK));
+	vxi_close(c);
+
+	/* io_timeout holds while the job waits behind another front end's open message (B.6.19) */
+	setup();
+	d = sim_add(5, -1);
+	j = (gpib_job_t){ .op = GPIB_OP_WRITE, .addr = 5, .buf = (uint8_t *)(uintptr_t)"AB", .len = 2, .timeout_ms = 1000 };
+	assert(gpib_run(&j, GPIB_OWNER_TMC) == GPIB_OK);
+	c = vxi_open(VXI_CH_CORE);
+	lid = link_ok(c, "gpib0,5");
+	send_write(c, lid, "X\n", 8, 0);
+	spin(100);
+	sim_now_us += 3000000;
+	in = reply(c);
+	assert(xdr_u32(&in) == 15);
+	vxi_close(c);
+
+	/* clear and local with short timeouts: their settling delays don't count (B.6.52, B.6.68) */
+	setup();
+	d = sim_add(5, -1);
+	c = vxi_open(VXI_CH_CORE);
+	lid = link_ok(c, "gpib0,5");
+	uint32_t procs[] = { CLEAR, LOCAL }, tmos[] = { 100, 50 };
+	for (int i = 0; i < 2; i++) {
+		o = call(CORE, 1, procs[i]);
+		xdr_put_u32(&o, lid);
+		xdr_put_u32(&o, 0);
+		xdr_put_u32(&o, 0);
+		xdr_put_u32(&o, tmos[i]);
+		send(c, &o);
+		in = reply(c);
+		assert(xdr_u32(&in) == 0);
+	}
+	assert(d->sdc == 1 && d->gtl == 1);
+
+	/* a read of 0 bytes doesn't touch the bus (B.6.23) */
+	uint16_t n0 = d->ncmds;
+	send_read(c, lid, 0, 2000, -1);
+	assert(read_reply(c, data, &reason) == 0 && reason == 1 && d->ncmds == n0 && !gpib_holds_bus(GPIB_OWNER_VXI));
+
+	/* address 0 is the adapter's own */
+	assert(create_link(c, "gpib0,0", false, &err) == 0 && err == 21);
+	vxi_close(c);
+}
+
 static void test_bad_input(void)
 {
 	setup();
@@ -593,9 +870,27 @@ static void test_bad_input(void)
 	vxi_close(c);
 
 	c = vxi_open(VXI_CH_CORE);
-	uint8_t huge[4] = { 0x80, 0x01, 0x00, 0x00 }; /* 64 KB record */
+	uint8_t huge[4] = { 0x80, 0x20, 0x00, 0x00 }; /* 2 MB record */
 	vxi_rx(c, huge, 4);
 	assert(vxi_failed(c));
+	vxi_close(c);
+
+	/* a record too big for rx that isn't a device_write */
+	c = vxi_open(VXI_CH_CORE);
+	o = call(CORE, 1, CREATE_LINK);
+	static char name[3000];
+	memset(name, 'g', sizeof(name) - 1);
+	xdr_put_u32(&o, 0);
+	xdr_put_u32(&o, 0);
+	xdr_put_u32(&o, 0);
+	xdr_put_opaque(&o, name, sizeof(name) - 1);
+	uint32_t body = o.len - 4;
+	s_req[0] = (uint8_t)(0x80 | (body >> 24));
+	s_req[1] = (uint8_t)(body >> 16);
+	s_req[2] = (uint8_t)(body >> 8);
+	s_req[3] = (uint8_t)body;
+	vxi_rx(c, s_req, o.len);
+	assert(vxi_failed(c) && !reply_ready(c)); /* dropped once rx is full */
 	vxi_close(c);
 
 	c = vxi_open(VXI_CH_CORE);
@@ -630,6 +925,8 @@ int main(void)
 	test_locks();
 	test_timeout_and_abort();
 	test_bus_sharing();
+	test_hold();
+	test_conformance();
 	test_bad_input();
 	puts("vxi11: all tests passed");
 	return 0;

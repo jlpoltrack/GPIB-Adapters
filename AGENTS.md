@@ -89,6 +89,10 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
   `usb_mode`, so Z appears only in the string; the web flasher reads it from the image (`web/src/adapters.ts`
   `imageVersion`, its tests check the format). Reason: owner (2026-11-29; X.Y.Z everywhere 2026-12-03); nothing (web
   flasher, dapboot, tools) compares versions.
+- **gpib-core VXI-11: check behaviour against the specs in `gpib-core/docs/specs/`** (VXI-11 rev 1.0, VXI-11.1/.2/.3,
+  VPP-4.3, Keysight E5810 user's guide; local only, git-ignored), code comments cite their rule numbers, and a change
+  updates `gpib-core/docs/vxi11-conformance.md`. Reason: an outside conformance review (2026-12-07) found error codes
+  and timings that had been written from memory; the rule-by-rule check then found nine more.
 - **gpib-core: a write that may meet a slow listener uses `GPIB_BYTE_TMO` (timeout per accepted byte), never
   `GPIB_SOFT_TMO`.** Reason: SOFT_TMO is read-only; on a write its timeout would end the job early as if done
   (Prologix plotter writes timed out after 10 s for the whole line before v0.3.0).

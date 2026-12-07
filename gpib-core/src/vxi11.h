@@ -13,7 +13,7 @@
 #define VXI_ABORT_PORT   9011
 
 #define VXI_MAX_CONNS 6    /* TCP connections over all three channels */
-#define VXI_MAX_LINKS 4
+#define VXI_MAX_LINKS 16   /* VXI-11.2 B.4: at least 14 */
 #define VXI_MAX_DATA  1024 /* maxRecvSize, and the most one device_read returns */
 
 typedef enum { VXI_CH_PORTMAP, VXI_CH_CORE, VXI_CH_ABORT } vxi_channel_t;
@@ -27,6 +27,8 @@ void vxi_tx_done(vxi_conn_t *c, uint32_t n);                         /* n of the
 bool vxi_failed(const vxi_conn_t *c);    /* garbage on the stream: close the socket (then vxi_close()) */
 void vxi_close(vxi_conn_t *c);           /* socket gone: destroys its links, aborts its GPIB job */
 void vxi_task(void);                     /* from the main loop */
+void vxi_hold_bus(bool hold); /* true while the board's instrument search uses the bus: calls wait (io_timeout
+                                  runs), nothing is submitted, and inst0 can't be linked yet */
 
 /* Portmapper over UDP: one datagram in, the reply out. Returns the reply length, 0 for none. */
 uint32_t vxi_udp(const uint8_t *req, uint32_t len, uint8_t *resp, uint32_t max);
