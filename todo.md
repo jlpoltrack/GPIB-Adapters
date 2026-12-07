@@ -25,7 +25,7 @@ interface link).
 
 Done on board 1 with an Agilent 66332A at GPIB 5 (8d8b97e, 2026-12-07): `vxi11_check.py <ip> --board --srq-cmd
 "*CLS;*ESE 1;*SRE 32;*OPC"` all passed (SRQ events at enable and on the edge, stb 0x60), and `inst0`, `gpib0,5`,
-`inst0,5`, `hpib7,5` all reach it. Still to run:
+`inst0,5`, `hpib7,5` all reach it; device_local and device_remote turn its RMT annunciator off and on. Still to run:
 
 - `vxi11_check.py --board` with the HP 3456A (`--expect '^[+-][0-9.]+E[+-][0-9]'`, `--srq-cmd SM004`), a non-488.2
   instrument.
@@ -33,7 +33,7 @@ Done on board 1 with an Agilent 66332A at GPIB 5 (8d8b97e, 2026-12-07): `vxi11_c
   search ends (or times out with 15 first).
 - A `net vxi` name against the real instrument; the web page's start-up ID setting (`off`, then
   a reset: the ID is built from the address).
-- Clear, trigger, local and remote on an instrument that shows them (front-panel remote indicator).
+- Clear and trigger on an instrument that shows them.
 - SRQ events with a VISA that uses the interrupt channel (NI or Keysight VISA on Windows: `viEnableEvent` with
   `VI_EVENT_SERVICE_REQ`), and once with USB (USBTMC) in use at the same time.
 
