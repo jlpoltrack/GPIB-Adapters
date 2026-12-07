@@ -97,6 +97,9 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
 - **gpib-core: a front end that runs before `instr_startup()` ends must not submit bus jobs** (VXI-11 uses
   `vxi_hold_bus()`). Reason: the start-up scan uses `gpib_run()`, which runs `gpib_task()` and so any job already
   queued, in the middle of the scan (2026-12-07).
+- **gpib-core code that the USB boards link (trace.c, prologix.c, usbtmc.c...) must not call `snprintf`/`printf`.**
+  Reason: newlib nano's printf pulls in malloc, and USBGPIB-STM32 has no `_sbrk` (link error); VXI-11 and lwIP code
+  is LANGPIB-only and may (2026-12-07).
 - **gpib-core: a write that may meet a slow listener uses `GPIB_BYTE_TMO` (timeout per accepted byte), never
   `GPIB_SOFT_TMO`.** Reason: SOFT_TMO is read-only; on a write its timeout would end the job early as if done
   (Prologix plotter writes timed out after 10 s for the whole line before v0.3.0).
