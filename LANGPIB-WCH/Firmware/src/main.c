@@ -57,8 +57,8 @@ static void loop_stats(uint32_t pass_start)
 	}
 }
 
-/* during instrument start-up: the network and web page keep up (status, settings, firmware update); the instrument
- * ports (VXI-11, raw SCPI, Prologix) aren't listening yet */
+/* during instrument start-up: the network and web page keep up (status, settings, firmware update); VXI-11 takes
+ * calls but holds their bus jobs, raw SCPI and Prologix aren't listening yet */
 static void idle(void)
 {
 	board_watchdog_feed();
@@ -136,10 +136,21 @@ int main(void)
 	net_init();
 	board_log("PHY id 0x%08lx\n", (unsigned long)net_phy_id());
 
+	static const char *const autoid[] = { "*IDN?", "off", "*IDN? after 5 s", "*IDN? after 15 s", "*IDN? after 30 s" };
+	uint32_t search_start = board_millis();
+	board_log("GPIB: searching for the instrument (start-up ID %s)\n",
+	          (settings.autoid < sizeof(autoid) / sizeof(autoid[0])) ? autoid[settings.autoid] : "?");
 	if (!instr_startup(idle)) { /* bus unplugged while searching: start over */
+		board_log("GPIB: bus gone while searching, resetting\n");
 		board_delay_ms(500);
 		update_reset();
 	}
+	if (gpib_addr >> 5) /* bits 5-7: secondary address + 1 */
+		board_log("GPIB: instrument at %u,%u after %lu ms: %s\n", gpib_addr & 0x1Fu, (gpib_addr >> 5) - 1u,
+		          (unsigned long)(board_millis() - search_start), instr_id());
+	else
+		board_log("GPIB: instrument at %u after %lu ms: %s\n", gpib_addr, (unsigned long)(board_millis() - search_start),
+		          instr_id());
 
 	net_start_services();
 	board_usb_connect();

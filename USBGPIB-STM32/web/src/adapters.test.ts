@@ -93,7 +93,7 @@ describe('parseWchDfu', () => {
     if (!f) return;
     const p = prepareImage('wch', f);
     expect(p.payload.length).toBe(f.length - 16);
-    expect(p.version).toMatch(/^\d+\.\d+$/);
+    expect(p.version).toMatch(/^\d+\.\d+\.\d+$/);
   });
 });
 
@@ -113,7 +113,7 @@ describe('prepareImage', () => {
     if (!f) return;
     const p = prepareImage('stm32', f);
     expect(p.payload).toEqual(f);
-    expect(p.version).toMatch(/^\d+\.\d+$/);
+    expect(p.version).toMatch(/^\d+\.\d+\.\d+$/);
   });
 });
 

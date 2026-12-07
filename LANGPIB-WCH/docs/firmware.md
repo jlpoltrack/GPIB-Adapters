@@ -45,9 +45,10 @@ make bringup [SIM=1] [STAGE=flash|log|usb|usbtmc|net] [HOST=ip]   # tools/bringu
 ```
 
 **No GPIB plug (SIM=1):** without a bus ATN reads low, so the normal firmware waits for an instrument: the network and
-web page (with the firmware update) run, USB and the instrument ports (VXI-11, 5025, 1234) don't. `make SIM=1` swaps the GPIB lines for gpib-core's simulated SCPI instrument
-(`gpib-core/sim/`: `*IDN?` = `LANGPIB,SIMULATED,0,0.1`, `MEAS?`, `BLOCK? n`, echoes other queries) and leaves the
-GPIB pins untouched. It enumerates as "LAN GPIB adapter (simulated GPIB)", logs `GPIB: SIMULATED instrument`, and
+web page (with the firmware update) run, VXI-11 takes calls but holds their bus jobs, USB and the instrument ports
+(5025, 1234) don't. `make SIM=1` swaps the GPIB lines for gpib-core's simulated SCPI instrument
+(`gpib-core/sim/`: `*IDN?` = `LANGPIB,SIMULATED,0,0.1`, `MEAS?`, `BLOCK? n`, `SRQ` requests service, echoes other
+queries) and leaves the GPIB pins untouched. It enumerates as "LAN GPIB adapter (simulated GPIB)", logs `GPIB: SIMULATED instrument`, and
 `make production` refuses it. Everything but the GPIB lines can be brought up this way: USB, Ethernet, VXI-11, 5025,
 1234, the web page, mDNS, settings and DFU.
 
@@ -98,7 +99,12 @@ multilib); the core also has Zba/Zbb/Zbs and vector, unused.
 - **Watchdog:** IWDG, LSI / 64, 2500 counts, about 4 s; stopped while a debugger halts the core (DBGMCU_CR is CSR 0x7C0).
   The LSI must be started first (RCC_RSTSCKR.LSION): without it the IWDG never takes its prescaler and reload.
 - **UART:** USART1 TX on J4 (PA9, 115200 8N1): gpib-core's bus trace and a blocking bring-up log (`board_log()`), which
-  prints the reset cause, HSE state, clock, UID, flash size, PHY ID and any trap from before the reset.
+  prints the reset cause, HSE state, clock, UID, flash size, PHY ID, any trap from before the reset, the instrument
+  search (its start-up ID mode, then the address, time taken and ID), the network address and loop statistics each
+  minute. With `++trace on` (USB or TCP 1234; off after a reset) the bus trace also carries VXI-11 events between
+  the bus jobs: connections, links, lock and I/O timeouts, aborts, the interrupt channel and each `device_intr_srq`.
+  Beyond what 115200 baud carries (query bursts), whole lines are dropped and counted: `(N trace lines dropped: UART
+  too slow)`. Read it without a reset: `Firmware/tools/uart_log.py FILE` through the SDI probe.
 - **LED:** D1 sinks into PA8 (active low). On: ready. 2 Hz: no GPIB bus. Long on, short off (1.1 s): bus, no
   instrument. 10 Hz: no crystal. Double blink each second: the bootloader (DFU). **DFU button:** SW1 on PD8, internal pull-up, read by the bootloader.
 
@@ -155,9 +161,24 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
 - **Settings** (gpib-core `netcfg.c`), the same command as `!net` on USBTMC and `++net` on Prologix (USB or TCP 1234):
   `net` (query: `dhcp; ip 192.168.1.23; name langpib-1a2b; update open`), `net dhcp` (the default: DHCP, AutoIP
   169.254.x.x if no server answers), `net static <ip> <mask> [<gateway>]`, `net name <host>` / `net name default`,
-  `net password <pw>` / `net password off` (firmware update over Ethernet; from USB only). Saved at once,
+  `net password <pw>` / `net password off` (firmware update over Ethernet; from USB only), `net vxi <name>` /
+  `net vxi default` (an extra VXI-11 interface name, below; applies at once). Saved at once,
   applied by `net_init()` at the next reset (`++rst` or a power cycle), so changing the address from the network
   doesn't cut the connection doing it. Invalid values are ignored, like other setters', and show in the query.
+- **VXI-11** (gpib-core `vxi11.c`; specs VXI-11, VXI-11.2): portmapper on TCP and UDP 111 (NULL, GETPORT, DUMP:
+  `rpcinfo -p <ip>`), core on 9010 (also reachable without the portmapper), abort on 9011. Listens from start-up;
+  until the instrument search ends, calls wait for the bus (their io_timeout runs) and `inst0` is refused. Device
+  names `inst0` (the instrument found at start-up) and `<interface>,PAD[,SAD]` (SAD 0-6, or 96-102), the interface
+  being `gpib0`, `gpib`, `hpib`/`hpibN`, `inst0` (R&S VISA) or the one set with `net vxi` (the E5810's configurable
+  name); up to 16 links, 6 TCP connections, a vanished client dropped after ~45 s (keepalive); an infinite io_timeout is 120 s, as on the E5810. SRQ
+  events (VISA `VI_EVENT_SERVICE_REQ`): the interrupt channel connects back to the client (TCP only), and every link
+  with SRQ enabled gets a `device_intr_srq` when the SRQ line goes true. Rule by rule: gpib-core
+  `docs/vxi11-conformance.md`. An interface name alone (`gpib0`, `gpib`, `hpibN`, the `net vxi` name) is a link to
+  the interface (VXI-11.2): write and read without addressing, clear = DCL, trigger = GET to the instruments already
+  addressed, and `device_docmd` (send command, bus status, ATN, REN, bus address, IFC; pass control answers 17).
+  Addressing a docmd leaves keeps USBTMC, raw 5025 and Prologix off the bus until it is undone (UNL and UNT, IFC, a
+  serial poll, a write or read on a device link, or the link closed; a device link's clear, trigger, local or
+  remote keeps it, as they send UNL but no UNT).
 - **Recovery:** if a static address is wrong, `++net dhcp` over the USB CDC port, then `++rst`.
 - **mDNS** (lwIP's responder, gpib-core `mdns_lwip.c`): `<hostname>.local` from start-up (default `langpib-XXXX`, the
   last two MAC bytes; the same name goes to DHCP), then once the instrument is found `_vxi-11._tcp` (111),
@@ -165,10 +186,18 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
   TXT keys LXI asks for (Manufacturer, Model, SerialNumber, FirmwareVersion). Re-announced when the address changes.
   Needs IGMP and MACFFR.PAM. Check from the Mac: `dns-sd -B _vxi-11._tcp`, `dns-sd -B _lxi._tcp`,
   `ping langpib-XXXX.local`, PyVISA `TCPIP::langpib-XXXX.local::INSTR`.
+- **Prologix NetFinder** (gpib-core `netfinder.c`, UDP 3040, from start-up): Prologix's NetFinder and nfcli list the
+  adapter with its MAC, address, mask, gateway, DHCP or static, firmware version (`X.Y.Z.0`), uptime and hostname. The
+  reply is broadcast to the sender's port, as nfcli listens on a second socket of that port and an AutoIP adapter
+  has no route back. Discovery only: the settings change (and NetFinder's flash, reboot and MAC commands) gets no
+  reply, so the tools report a failed update; use `++net` or the web page. Check: gpib-core
+  `tools/netfinder_check.py [--mac <mac>] [--ip <ip>]` (the PyPI port's request and parser; the port's own `nfcli
+  list` scans interfaces on Linux only). Passes against `vxi11_host` and on board 1 (see "Still to verify").
 - **Web page** (gpib-core `http.c`, TCP 80, three connections, a new one replaces the oldest):
   - `/`: the instrument (GPIB address, `*IDN?`, VISA strings), the network (address, mask, gateway, MAC), serial and
-    firmware, and a form for the network settings (`POST /net`, the same `net` command; invalid values are refused
-    with a message, nothing changes), and the firmware update form (`POST /update`, below; a password field only once one is set). While the
+    firmware, and a form for the network settings (`POST /net`, the same `net` command, plus the start-up
+    instrument ID query: on, off, or after 5, 15 or 30 s, as `++autoid`; invalid values are refused with a message,
+    nothing changes), and the firmware update form (`POST /update`, below; a password field only once one is set). While the
     instrument search runs, "Searching for an instrument" in place of the instrument and VISA strings.
   - `/lxi/identification`: the LXI identification XML (schema 1.0; while searching, no instrument and no address strings), for Keysight Connection Expert, NI MAX and the
     like. It validates against the LXI Consortium's XSD. `LXIVersion` says 1.6, but the adapter isn't LXI-certified
@@ -183,7 +212,7 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
 
 ## Raw SCPI (TCP 5025) and Prologix (TCP 1234)
 
-From gpib-core (`scpi_raw.c`, `prologix.c`, `sockets_lwip.c`), started with VXI-11 once the instrument is found. One
+From gpib-core (`scpi_raw.c`, `prologix.c`, `sockets_lwip.c`), started once the instrument is found. One
 client each; a new connection replaces the old one, so a client that vanished can't lock the port.
 
 - **5025:** each line goes to the instrument as sent (EOI on its last byte); a line with a `?` then reads the reply
@@ -289,8 +318,8 @@ USB DFU goes up by HTTP POST; the app checks it into a stage in unused flash and
   crosses the LAN in clear (no HTTPS), and images aren't signed. The web page keeps three connections, a new one replacing the oldest, so
   a burst of other requests during an upload drops it (409 or a reset; the stage stays invalid).
 - **Without an instrument:** the web page (and so the update form and `make netdfu`) runs from start-up, before the
-  instrument search ("Searching for an instrument" in place of the ID and VISA strings); VXI-11, raw SCPI and Prologix
-  open once an instrument is found. Board 1, 2026-11-21: page up and `make netdfu` with no instrument and no password.
+  instrument search ("Searching for an instrument" in place of the ID and VISA strings); raw SCPI and Prologix open
+  once an instrument is found, VXI-11 listens from start-up and runs its calls then. Board 1, 2026-11-21: page up and `make netdfu` with no instrument and no password.
   The resets for a lost bus (`update_reset()`) install a staged image first, so a "staged" reply is never dropped.
 - **Deferred (user, 2026-11-21):**
   - HTTPS: mbedTLS through lwIP's altcp_tls. Flash is no issue, and RAM now is: a TLS session needs ~30-40 KB, and
@@ -351,6 +380,12 @@ older ones left the flash half unlocked after the mass erase, and the next secto
 
 Not yet tested on a board (board 1). Tick each off here with the result.
 
+**NetFinder (added 2026-12-07)**
+- [x] AutoIP, no instrument (board 1 cabled to the Mac's en0, 2026-12-07): gpib-core `tools/netfinder_check.py
+  --mac <board MAC> --ip <board IP>` passes (MAC, 169.254 address and mask, 0.3.0.0, hostname, uptime); the 0.3.0
+  release before it gave no answer. `--iface <it>` pins the broadcast when the Mac has several wired interfaces.
+- [ ] By DHCP on the LAN, with an instrument; Prologix's Windows NetFinder lists it, if a PC is at hand.
+
 **GPIB (needs J3)**
 - [x] After fitting J3 (2026-11-21): USB still enumerates (SIM build), so D+/D- aren't shorted under J3's west seat;
   the real build's boot log says `GPIB pins: ok` with no instrument (no bridged or grounded J3 joint; an open joint
@@ -392,8 +427,12 @@ Not yet tested on a board (board 1). Tick each off here with the result.
 - [x] DHCP from a real server: board 1 on a home router got a lease (192.168.1.109), answers ping and
   `langpib-92ce.local` (2026-11-21, no instrument: the instrument ports refuse until one is found, as designed; since then the web page
   on 80 runs from start-up).
-  Cabled straight to a Mac, the board answers ping 23 s after a reset (instrument search, ~10 s of DHCP tries, then
-  AutoIP's probes); `bringup.py net` straight after a flash fails ping and HTTP for that reason, not a fault.
+  With no DHCP server the board's log shows the AutoIP address 14-16 s after a reset (link up 1.9 s, 6 s of DHCP
+  tries, `LWIP_DHCP_AUTOIP_COOP_TRIES` 2, then 6-9 s of address probing, which RFC 3927 requires before reuse);
+  `bringup.py net` straight after a flash fails ping and HTTP for that reason, not a fault. Cabled straight to a Mac
+  it can take the Mac up to 40 s: the reset drops the link, macOS routes 169.254/16 over Wi-Fi meanwhile, and the
+  failed ARP there leaves the board's host route REJECT for `net.link.ether.inet.host_down_time` (20 s); time the
+  board by its log (2026-12-07).
 - [ ] Long run (hours, traffic on all ports): no `rx_missed` growth, no lwIP memory exhaustion, no resets.
   15 min done (2026-11-21): ~700 x 3005-byte VXI-11 writes to an HP 66332A (2.1 MB), 0 bad, with web page load
   alongside; no reset. The `loop:` line now carries the Ethernet counters: in the 4 min load above, 93 of 332k RX

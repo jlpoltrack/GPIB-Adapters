@@ -9,7 +9,17 @@
 enum { ST_LINE, ST_HEADERS, ST_BODY, ST_UPLOAD, ST_DRAIN, ST_SEND, ST_DONE };
 enum { M_GET, M_HEAD, M_POST, M_OTHER };
 enum { PG_HOME, PG_IDENT, PG_NOT_FOUND, PG_BAD, PG_METHOD, PG_TOO_LARGE, PG_FORBIDDEN, PG_UPDATE };
-enum { MSG_NONE, MSG_SAVED, MSG_BAD_ADDR, MSG_BAD_NAME };
+enum { MSG_NONE, MSG_SAVED, MSG_BAD_ADDR, MSG_BAD_NAME, MSG_BAD_VXI, MSG_BAD_AUTOID };
+
+/* settings.autoid's values as the form's <select> names them */
+static const char *const s_autoid[] = {
+	[AUTOID_ON] = "on", [AUTOID_OFF] = "off", [AUTOID_SLOW] = "slow", [AUTOID_SLOWER] = "slower",
+	[AUTOID_SLOWEST] = "slowest",
+};
+static const char *const s_autoid_text[] = {
+	[AUTOID_ON] = "Ask *IDN? (then ID?)", [AUTOID_OFF] = "Off: name it by its GPIB address",
+	[AUTOID_SLOW] = "Ask after 5 s", [AUTOID_SLOWER] = "Ask after 15 s", [AUTOID_SLOWEST] = "Ask after 30 s",
+};
 enum { UPD_STAGED, UPD_PW, UPD_WAIT, UPD_LENGTH, UPD_TOO_LARGE, UPD_IMAGE, UPD_FLASH, UPD_SUPERSEDED };
 
 #define PW_WAIT_MS 1000u      /* after a wrong password, every attempt is refused for this long */
@@ -271,6 +281,11 @@ static void page_home(out_t *o, const http_t *h, const info_t *in)
 		outs(o, "<div class=\"msg bad\">Not saved: the address, mask or gateway isn't valid.</div>\n");
 	else if (h->msg == MSG_BAD_NAME)
 		outs(o, "<div class=\"msg bad\">Not saved: a hostname is 1-23 letters, digits and inner hyphens.</div>\n");
+	else if (h->msg == MSG_BAD_VXI)
+		outs(o, "<div class=\"msg bad\">Not saved: a VXI-11 interface name is a letter, then up to 14 letters and "
+		        "digits.</div>\n");
+	else if (h->msg == MSG_BAD_AUTOID)
+		outs(o, "<div class=\"msg bad\">Not saved: unknown instrument ID choice.</div>\n");
 
 	if (in->net) { /* the address as text, for the VISA strings */
 		ip_text(in->st.ip, ipbuf);
@@ -280,7 +295,8 @@ static void page_home(out_t *o, const http_t *h, const info_t *in)
 	outs(o, "<h2>Instrument</h2><table>\n");
 	if (!instr_ready()) { /* still searching: nothing to identify, and the instrument ports aren't open yet */
 		row(o, "Status");
-		outs(o, "Searching for an instrument. VXI-11, raw SCPI and Prologix open once one answers.</td></tr>\n");
+		outs(o, "Searching for an instrument. Until one answers, VXI-11 calls wait and raw SCPI and Prologix are "
+		        "closed.</td></tr>\n");
 	} else {
 		row(o, "GPIB address");
 		out_u(o, gpib_addr);
@@ -354,7 +370,21 @@ static void page_home(out_t *o, const http_t *h, const info_t *in)
 	row(o, "Hostname");
 	outs(o, "<input name=\"name\" maxlength=\"23\" value=\"");
 	esc(o, settings.net_name);
-	outs(o, "\" placeholder=\"default\"></td></tr>\n</table>\n"
+	outs(o, "\" placeholder=\"default\"></td></tr>\n");
+	row(o, "VXI-11 interface");
+	outs(o, "<input name=\"vxi\" maxlength=\"15\" value=\"");
+	esc(o, settings.vxi_intf);
+	outs(o, "\" placeholder=\"none\"> <span class=\"sub\">accepted besides gpib0, hpib and inst0</span></td></tr>\n");
+	row(o, "Instrument ID at start-up");
+	outs(o, "<select name=\"autoid\">");
+	for (unsigned i = 0; i < sizeof(s_autoid) / sizeof(s_autoid[0]); i++) {
+		outs(o, "<option value=\"");
+		outs(o, s_autoid[i]);
+		outs(o, (settings.autoid == i) ? "\" selected>" : "\">");
+		outs(o, s_autoid_text[i]);
+		outs(o, "</option>");
+	}
+	outs(o, "</select></td></tr>\n</table>\n"
 	        "<p><button>Save</button> <span class=\"sub\">Applies at the next reset: power, <code>++rst</code> or "
 	        "<code>!reset</code>.</span></p></form>\n");
 	if (board_update_supported())
@@ -530,8 +560,11 @@ static void trim(char *s)
 static uint8_t apply_form(const char *b)
 {
 	char mode[8] = "", ip[16] = "", mask[16] = "", gw[16] = "", name[NETCFG_NAME_MAX + 2] = "";
+	char vxi[NETCFG_VXI_MAX + 2] = "", autoid[8] = "";
 	uint8_t a[4], m[4];
 	bool has_name = form_get(b, "name", name, sizeof(name));
+	bool has_vxi = form_get(b, "vxi", vxi, sizeof(vxi));
+	int id_mode = -1;
 
 	form_get(b, "mode", mode, sizeof(mode));
 	form_get(b, "ip", ip, sizeof(ip));
@@ -541,8 +574,18 @@ static uint8_t apply_form(const char *b)
 	trim(mask);
 	trim(gw);
 	trim(name);
+	trim(vxi);
 	if (has_name && name[0] && !netcfg_name_valid(name))
 		return MSG_BAD_NAME;
+	if (has_vxi && vxi[0] && !netcfg_vxi_name_valid(vxi))
+		return MSG_BAD_VXI;
+	if (form_get(b, "autoid", autoid, sizeof(autoid))) {
+		for (unsigned i = 0; i < sizeof(s_autoid) / sizeof(s_autoid[0]); i++)
+			if (!strcmp(autoid, s_autoid[i]))
+				id_mode = (int)i;
+		if (id_mode < 0)
+			return MSG_BAD_AUTOID; /* not one of the form's own choices */
+	}
 	if (!strcmp(mode, "static")) {
 		char *argv[5] = { "net", "static", ip, mask, gw };
 		char r[4];
@@ -562,6 +605,16 @@ static uint8_t apply_form(const char *b)
 		char *argv[3] = { "net", "name", name[0] ? name : "default" };
 		char r[4];
 		netcfg_command(3, argv, r, sizeof(r), false);
+	}
+	if (has_vxi) {
+		char *argv[3] = { "net", "vxi", vxi[0] ? vxi : "default" };
+		char r[4];
+		netcfg_command(3, argv, r, sizeof(r), false);
+	}
+	if ((id_mode >= 0) && (settings.autoid != (uint8_t)id_mode)) {
+		settings.autoid = (uint8_t)id_mode;
+		settings_changed();
+		settings_flush();
 	}
 	return MSG_SAVED;
 }

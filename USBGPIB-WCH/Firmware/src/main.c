@@ -20,7 +20,7 @@ void tud_dfu_runtime_reboot_to_dfu_cb(void)
 	s_dfu_detach = true;
 }
 
-/* a DFU_DETACH: into WCH's ROM ISP. SW1 is not read here: it only works at power-up (D+ high) */
+/* a DFU_DETACH: into WCH's ROM ISP. the J2 jumper is not read here: it only works at power-up (D+ high) */
 static void check_bootloader_entry(void)
 {
 	board_watchdog_feed();

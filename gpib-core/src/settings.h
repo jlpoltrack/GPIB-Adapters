@@ -31,6 +31,7 @@ typedef struct {
 	uint8_t  net_ip[4], net_mask[4], net_gw[4]; /* NET_MODE_STATIC */
 	char     net_name[24];   /* hostname and mDNS name; empty: the board's own (langpib-XXXX) */
 	char     update_pw[33];  /* firmware update over the network (http.c); empty: open. Set from USB only */
+	char     vxi_intf[16];   /* VXI-11 interface name accepted besides gpib0 and inst0 (like the E5810's); empty: none */
 } settings_t;
 
 extern settings_t settings;

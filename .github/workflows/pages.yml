@@ -38,14 +38,16 @@ concurrency:
 jobs:
   stm32:
     runs-on: ubuntu-latest
+    timeout-minutes: 20 # a stalled mirror download once hung this job with no end
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
       - name: Build and test
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi
+          apt=(sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30)
+          "${apt[@]}" update
+          "${apt[@]}" install -y gcc-arm-none-eabi libnewlib-arm-none-eabi
           make -C USBGPIB-STM32/Firmware
           make -C USBGPIB-STM32/Firmware bootloader
           make -C USBGPIB-STM32/Firmware test HOSTCC=gcc
@@ -57,6 +59,7 @@ jobs:
 
   wch:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       XPACK: 15.2.0-1 # riscv-none-elf-gcc, as in LANGPIB-WCH/docs/firmware.md
     steps:
@@ -98,6 +101,7 @@ jobs:
   web:
     needs: [stm32, wch]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8

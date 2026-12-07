@@ -145,6 +145,12 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	tcp_err(pcb, on_err);
 	tcp_poll(pcb, on_poll, 2);
 	tcp_nagle_disable(pcb); /* replies are small and a client waits for each */
+	/* a vanished client's links, locks and bus hold are freed (VXI-11 Rec. B.4.3) after ~45 s, not lwIP's 2 h 11 */
+	ip_set_option(pcb, SOF_KEEPALIVE);
+	pcb->keep_idle = 30000;
+	pcb->keep_intvl = 5000;
+	pcb->keep_cnt = 3;
+	vxi_set_peer(vc, lwip_ntohl(ip4_addr_get_u32(ip_2_ip4(&pcb->remote_ip))));
 	return ERR_OK;
 }
 
@@ -176,6 +182,126 @@ static void on_udp(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr
 	udp_sendto(pcb, q, addr, port);
 	pbuf_free(q);
 }
+
+/* --- interrupt channels: one outgoing connection per core connection that asked (create_intr_chan) ---------- */
+
+typedef struct {
+	vxi_conn_t     *vc;
+	struct tcp_pcb *pcb;
+	bool            up;
+} intr_t;
+
+static intr_t s_intr[VXI_MAX_CONNS];
+
+static intr_t *intr_of(const vxi_conn_t *vc)
+{
+	for (int i = 0; i < VXI_MAX_CONNS; i++)
+		if (s_intr[i].pcb && (s_intr[i].vc == vc))
+			return &s_intr[i];
+	return NULL;
+}
+
+/* ERR_ABRT if it had to abort */
+static err_t intr_drop(intr_t *k)
+{
+	struct tcp_pcb *pcb = k->pcb;
+	err_t ret = ERR_OK;
+
+	tcp_arg(pcb, NULL);
+	tcp_recv(pcb, NULL);
+	tcp_err(pcb, NULL);
+	*k = (intr_t){ 0 };
+	if (tcp_close(pcb) != ERR_OK) {
+		tcp_abort(pcb);
+		ret = ERR_ABRT;
+	}
+	return ret;
+}
+
+static err_t intr_connected(void *arg, struct tcp_pcb *pcb, err_t err)
+{
+	intr_t *k = arg;
+	(void)err; /* always ERR_OK: failures come through intr_err */
+	if (!k)
+		return ERR_OK;
+	tcp_nagle_disable(pcb);
+	ip_set_option(pcb, SOF_KEEPALIVE);
+	k->up = true;
+	vxi_intr_result(k->vc, true);
+	return ERR_OK;
+}
+
+/* one-way calls get no replies: anything the client sends is dropped; its close ends the channel */
+static err_t intr_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
+{
+	intr_t *k = arg;
+	if (p && (err == ERR_OK)) {
+		tcp_recved(pcb, p->tot_len);
+		pbuf_free(p);
+		return ERR_OK;
+	}
+	if (p)
+		pbuf_free(p);
+	if (!k)
+		return ERR_OK;
+	vxi_conn_t *vc = k->vc;
+	err_t ret = intr_drop(k);
+	vxi_intr_result(vc, false);
+	return ret;
+}
+
+/* lwIP has freed the pcb already: a refused or timed-out connect, or a reset */
+static void intr_err(void *arg, err_t err)
+{
+	intr_t *k = arg;
+	(void)err;
+	if (!k)
+		return;
+	vxi_conn_t *vc = k->vc;
+	*k = (intr_t){ 0 };
+	vxi_intr_result(vc, false);
+}
+
+bool vxi_intr_open(vxi_conn_t *vc, uint32_t ip, uint16_t port)
+{
+	intr_t *k = NULL;
+	for (int i = 0; !k && (i < VXI_MAX_CONNS); i++)
+		if (!s_intr[i].pcb)
+			k = &s_intr[i];
+	struct tcp_pcb *pcb = k ? tcp_new_ip_type(IPADDR_TYPE_V4) : NULL;
+	if (!pcb)
+		return false;
+	ip_addr_t a;
+	IP_ADDR4(&a, (u8_t)(ip >> 24), (u8_t)(ip >> 16), (u8_t)(ip >> 8), (u8_t)ip);
+	*k = (intr_t){ .vc = vc, .pcb = pcb };
+	tcp_arg(pcb, k);
+	tcp_recv(pcb, intr_recv);
+	tcp_err(pcb, intr_err);
+	if (tcp_connect(pcb, &a, port, intr_connected) != ERR_OK) {
+		intr_drop(k); /* still CLOSED: tcp_close frees it */
+		return false;
+	}
+	return true;
+}
+
+bool vxi_intr_send(vxi_conn_t *vc, const uint8_t *rec, uint32_t len)
+{
+	intr_t *k = intr_of(vc);
+	if (!k || !k->up || (tcp_sndbuf(k->pcb) < len) ||
+	    (tcp_write(k->pcb, rec, (u16_t)len, TCP_WRITE_FLAG_COPY) != ERR_OK))
+		return false;
+	tcp_output(k->pcb);
+	return true;
+}
+
+void vxi_intr_close(vxi_conn_t *vc)
+{
+	intr_t *k = intr_of(vc);
+	if (k)
+		intr_drop(k);
+}
+
+/* --- set-up ------------------------------------------------------------------------------------------ */
 
 void vxi11_lwip_init(void)
 {

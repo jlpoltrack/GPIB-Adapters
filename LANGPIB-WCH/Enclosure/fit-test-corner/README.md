@@ -41,8 +41,8 @@ Bring: the assembled board.
 - Snap (left, 10)
 - Snap (right, 7.5)
 - Snap (back, 31)
-- Screw boss (5.2, 10.7)
-- Screw boss (52.0, 10.7)
+- Prong boss (5.2, 10.7)
+- Prong boss (52.0, 10.7)
 - USB-C brace
 - RJ45 brace
 - Post (7.8, 19.9)

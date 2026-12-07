@@ -36,6 +36,18 @@ bool netcfg_name_valid(const char *s)
 	return true;
 }
 
+bool netcfg_vxi_name_valid(const char *s)
+{
+	size_t n = strlen(s);
+
+	if (!n || (n > NETCFG_VXI_MAX) || !(((s[0] | 0x20) >= 'a') && ((s[0] | 0x20) <= 'z')))
+		return false;
+	for (; *s; s++)
+		if (!(((*s >= 'a') && (*s <= 'z')) || ((*s >= 'A') && (*s <= 'Z')) || ((*s >= '0') && (*s <= '9'))))
+			return false;
+	return true;
+}
+
 static bool pw_valid(const char *s)
 {
 	size_t n = strlen(s);
@@ -134,6 +146,10 @@ unsigned netcfg_command(int argc, char **argv, char *resp, unsigned max, bool us
 			put(&o, "; name ");
 			put(&o, st.hostname ? st.hostname : "");
 			put(&o, netcfg_password_set() ? "; update password" : "; update open");
+			if (settings.vxi_intf[0]) {
+				put(&o, "; vxi ");
+				put(&o, settings.vxi_intf);
+			}
 		}
 		*o.p = '\0';
 		return (unsigned)(o.p - resp);
@@ -155,6 +171,13 @@ unsigned netcfg_command(int argc, char **argv, char *resp, unsigned max, bool us
 			settings.net_name[0] = '\0';
 		else if (netcfg_name_valid(argv[2]))
 			strcpy(settings.net_name, argv[2]);
+		else
+			return 0;
+	} else if (!strcmp(argv[1], "vxi") && (argc == 3)) {
+		if (!strcmp(argv[2], "default"))
+			memset(settings.vxi_intf, 0, sizeof(settings.vxi_intf));
+		else if (netcfg_vxi_name_valid(argv[2]))
+			strcpy(settings.vxi_intf, argv[2]);
 		else
 			return 0;
 	} else if (!strcmp(argv[1], "password") && (argc == 3) && usb) {

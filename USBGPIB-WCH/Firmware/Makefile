@@ -80,7 +80,7 @@ $(BUILD)/%.hex: $(BUILD)/%.elf
 $(BUILD)/%.lst: $(BUILD)/%.elf
 	@$(OBJDUMP) -d -S $< > $@
 
-# ROM ISP over USB (hold SW1 while plugging in, or 'make isp' from a running adapter). A blank chip that arrives
+# ROM ISP over USB (a jumper on J2 while plugging in, or 'make isp' from a running adapter). A blank chip that arrives
 # read-protected fails verify: run '$(WCHISP) config reset' once first (docs/firmware.md).
 flash: all
 	$(WCHISP) flash $(BUILD)/$(PROJECT).bin

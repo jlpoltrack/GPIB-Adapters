@@ -1,15 +1,17 @@
 /* VXI-11 server on the host: the firmware's vxi11.c, gpib_bus.c and instr.c behind POSIX sockets, with a
  * simulated SCPI instrument on the simulated bus; plus raw SCPI on TCP 5025 and Prologix on 1234 (scpi_raw.c,
- * prologix.c) and the web page on 8080 (http.c). For testing clients without hardware (make host).
+ * prologix.c), the web page on 8080 (http.c) and NetFinder discovery on UDP 3040 (netfinder.c). For testing clients without hardware (make host).
  *   build/host/vxi11_host [-p portmap_port] [-w web_port]   (default 111: macOS lets users bind it on INADDR_ANY) */
 
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -27,6 +29,7 @@
 #include "board.h"
 #include "http.h"
 #include "netcfg.h"
+#include "netfinder.h"
 
 /* --- board fakes ------------------------------------------------------------------------------------- */
 
@@ -54,10 +57,21 @@ void board_reset(void) { exit(0); }
 static bool s_trace_on;
 void trace_enable(bool on) { s_trace_on = on; }
 bool trace_enabled(void) { return s_trace_on; }
+void trace_note(const char *fmt, ...) /* ++trace on (Prologix 1234): VXI-11 events on stdout */
+{
+	va_list ap;
+	if (!s_trace_on)
+		return;
+	va_start(ap, fmt);
+	vprintf(fmt, ap);
+	va_end(ap);
+	putchar('\n');
+	fflush(stdout);
+}
 
 /* --- sockets ----------------------------------------------------------------------------------------- */
 
-#define MAX_FDS (3 + 1 + 2 + 1 + VXI_MAX_CONNS)
+#define MAX_FDS (3 + 1 + 2 + 1 + 1 + 2 * VXI_MAX_CONNS)
 
 typedef struct {
 	int         fd;
@@ -91,10 +105,14 @@ static void drop(conn_t *k)
 
 static void accept_on(int lfd, vxi_channel_t ch)
 {
-	int fd = accept(lfd, NULL, NULL);
+	struct sockaddr_in peer;
+	socklen_t plen = sizeof(peer);
+	int fd = accept(lfd, (struct sockaddr *)&peer, &plen);
 	if (fd < 0)
 		return;
 	vxi_conn_t *vc = vxi_open(ch);
+	if (vc)
+		vxi_set_peer(vc, ntohl(peer.sin_addr.s_addr));
 	for (int i = 0; vc && (i < VXI_MAX_CONNS); i++)
 		if (s_conns[i].fd < 0) {
 			fcntl(fd, F_SETFL, O_NONBLOCK);
@@ -131,6 +149,89 @@ static void service(conn_t *k, short revents)
 	}
 	if (vxi_failed(k->vc))
 		drop(k);
+}
+
+/* --- interrupt channels (create_intr_chan): non-blocking connects out to the client ------------------------- */
+
+typedef struct {
+	int         fd;
+	vxi_conn_t *vc;
+	bool        up;
+} intr_t;
+
+static intr_t s_intr[VXI_MAX_CONNS];
+
+static intr_t *intr_of(const vxi_conn_t *vc)
+{
+	for (int i = 0; i < VXI_MAX_CONNS; i++)
+		if ((s_intr[i].fd >= 0) && (s_intr[i].vc == vc))
+			return &s_intr[i];
+	return NULL;
+}
+
+static void intr_drop(intr_t *k)
+{
+	close(k->fd);
+	k->fd = -1;
+}
+
+bool vxi_intr_open(vxi_conn_t *vc, uint32_t ip, uint16_t port)
+{
+	intr_t *k = NULL;
+	for (int i = 0; !k && (i < VXI_MAX_CONNS); i++)
+		if (s_intr[i].fd < 0)
+			k = &s_intr[i];
+	int fd = k ? socket(AF_INET, SOCK_STREAM, 0) : -1;
+	if (fd < 0)
+		return false;
+	struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(ip) };
+	fcntl(fd, F_SETFL, O_NONBLOCK);
+	int r = connect(fd, (struct sockaddr *)&a, sizeof(a));
+	if ((r < 0) && (errno != EINPROGRESS)) {
+		close(fd);
+		return false;
+	}
+	*k = (intr_t){ .fd = fd, .vc = vc, .up = (r == 0) };
+	if (k->up)
+		vxi_intr_result(vc, true);
+	return true;
+}
+
+bool vxi_intr_send(vxi_conn_t *vc, const uint8_t *rec, uint32_t len)
+{
+	intr_t *k = intr_of(vc);
+	return k && k->up && (send(k->fd, rec, len, 0) == (ssize_t)len);
+}
+
+void vxi_intr_close(vxi_conn_t *vc)
+{
+	intr_t *k = intr_of(vc);
+	if (k)
+		intr_drop(k);
+}
+
+/* a connect that ended, or the client closing the channel; what it sends is dropped (one-way calls) */
+static void intr_service(intr_t *k, short revents)
+{
+	int err = 0;
+	socklen_t el = sizeof(err);
+	uint8_t junk[256];
+
+	if (!k->up) {
+		if (!(revents & (POLLOUT | POLLERR | POLLHUP)))
+			return;
+		getsockopt(k->fd, SOL_SOCKET, SO_ERROR, &err, &el);
+		k->up = !err;
+		if (err)
+			intr_drop(k);
+		vxi_intr_result(k->vc, !err);
+	} else if (revents & (POLLIN | POLLHUP | POLLERR)) {
+		ssize_t n = read(k->fd, junk, sizeof(junk));
+		if ((n == 0) || ((n < 0) && (errno != EAGAIN))) {
+			intr_drop(k);
+			vxi_intr_result(k->vc, false);
+		}
+	}
 }
 
 /* --- raw SCPI (5025) and Prologix (1234): one client each, a new one replaces the old ------------------------ */
@@ -235,6 +336,22 @@ static void idle(void)
 {
 }
 
+/* NetFinder: the reply goes to the broadcast address, as on the board (sockets_lwip.c) */
+static void netfinder(int fd, time_t start)
+{
+	uint8_t req[64], resp[NETFINDER_REPLY_LEN];
+	struct sockaddr_in from;
+	socklen_t fl = sizeof(from);
+	netcfg_status_t st = { 0 };
+	ssize_t r = recvfrom(fd, req, sizeof(req), 0, (struct sockaddr *)&from, &fl);
+
+	board_net_status(&st);
+	if ((r > 0) && netfinder_reply(req, (uint32_t)r, &st, (uint32_t)(time(NULL) - start), resp)) {
+		from.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+		sendto(fd, resp, sizeof(resp), 0, (struct sockaddr *)&from, fl);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	uint16_t pmap_port = VXI_PORTMAP_PORT, web_port = 8080;
@@ -263,38 +380,49 @@ int main(int argc, char **argv)
 	               listen_on(SOCK_STREAM, VXI_ABORT_PORT), listen_on(SOCK_DGRAM, pmap_port) };
 	static const vxi_channel_t chans[3] = { VXI_CH_PORTMAP, VXI_CH_CORE, VXI_CH_ABORT };
 	for (int i = 0; i < VXI_MAX_CONNS; i++)
-		s_conns[i].fd = -1;
+		s_conns[i].fd = s_intr[i].fd = -1;
 	s_streams[0].lfd = listen_on(SOCK_STREAM, SOCKETS_RAW_PORT);
 	s_streams[1].lfd = listen_on(SOCK_STREAM, SOCKETS_PROLOGIX_PORT);
 	for (int i = 0; i < 2; i++)
 		s_streams[i].port = (port_t){ st_read, st_write_room, st_write, st_flush, &s_streams[i], NULL };
 	scpi_raw_init(&s_raw, &s_streams[0].port);
 	prologix_init(&s_px, &s_streams[1].port, GPIB_OWNER_PX_NET);
-	int web_lfd = listen_on(SOCK_STREAM, web_port);
+	int web_lfd = listen_on(SOCK_STREAM, web_port), nf_fd = listen_on(SOCK_DGRAM, NETFINDER_PORT), one = 1;
+	setsockopt(nf_fd, SOL_SOCKET, SO_BROADCAST, &one, sizeof(one));
+	time_t start = time(NULL);
 	for (int i = 0; i < WEB_CONNS; i++) {
 		s_web[i].port = (port_t){ st_read, st_write_room, st_write, st_flush, &s_web[i], st_close };
 		http_init(&s_http[i], &s_web[i].port);
 	}
 	printf("VXI-11 on TCPIP::127.0.0.1::inst0::INSTR (portmapper %u, core %u, abort %u); raw SCPI on %u, Prologix on %u, "
-	       "web page on http://127.0.0.1:%u/\n",
-	       pmap_port, VXI_CORE_PORT, VXI_ABORT_PORT, SOCKETS_RAW_PORT, SOCKETS_PROLOGIX_PORT, web_port);
+	       "web page on http://127.0.0.1:%u/, NetFinder on UDP %u\n",
+	       pmap_port, VXI_CORE_PORT, VXI_ABORT_PORT, SOCKETS_RAW_PORT, SOCKETS_PROLOGIX_PORT, web_port, NETFINDER_PORT);
 	fflush(stdout);
 
 	for (;;) {
 		struct pollfd pf[MAX_FDS];
 		conn_t *owner[MAX_FDS];
+		intr_t *iowner[MAX_FDS];
 		int n = 0;
 		for (int i = 0; i < 4; i++)
 			pf[n++] = (struct pollfd){ .fd = lfd[i], .events = POLLIN };
 		for (int i = 0; i < 2; i++)
 			pf[n++] = (struct pollfd){ .fd = s_streams[i].lfd, .events = POLLIN };
 		pf[n++] = (struct pollfd){ .fd = web_lfd, .events = POLLIN };
+		pf[n++] = (struct pollfd){ .fd = nf_fd, .events = POLLIN };
 		for (int i = 0; i < VXI_MAX_CONNS; i++)
 			if (s_conns[i].fd >= 0) {
 				uint32_t len;
+				iowner[n] = NULL;
 				owner[n] = &s_conns[i];
 				pf[n++] = (struct pollfd){ .fd = s_conns[i].fd,
 				                           .events = (short)(POLLIN | (vxi_tx(s_conns[i].vc, &len) ? POLLOUT : 0)) };
+			}
+		for (int i = 0; i < VXI_MAX_CONNS; i++)
+			if (s_intr[i].fd >= 0) {
+				owner[n] = NULL;
+				iowner[n] = &s_intr[i];
+				pf[n++] = (struct pollfd){ .fd = s_intr[i].fd, .events = s_intr[i].up ? POLLIN : POLLOUT };
 			}
 		poll(pf, (nfds_t)n, 1);
 
@@ -315,8 +443,12 @@ int main(int argc, char **argv)
 				stream_accept(&s_streams[i], s_streams[i].lfd);
 		if (pf[6].revents & POLLIN)
 			web_accept(web_lfd);
-		for (int i = 7; i < n; i++)
-			if (owner[i]->fd >= 0)
+		if (pf[7].revents & POLLIN)
+			netfinder(nf_fd, start);
+		for (int i = 8; i < n; i++)
+			if (iowner[i] && (iowner[i]->fd >= 0) && pf[i].revents)
+				intr_service(iowner[i], pf[i].revents);
+			else if (owner[i] && (owner[i]->fd >= 0))
 				service(owner[i], pf[i].revents);
 
 		for (int k = 0; k < 200; k++) { /* simulated time runs on calls, not the clock */

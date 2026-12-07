@@ -24,7 +24,28 @@ Flashing and setup are in each board's README and `docs/firmware.md`.
 
 ## Releases
 
-Firmware versions follow the release tag: v0.3.0 is firmware 0.3 on every board (bcdDevice 0x003x).
+Firmware versions follow the release tag: v0.4.0 reports 0.4.0 on every board (`++ver`, web page); the USB
+bcdDevice holds only 0.4 (0x004x).
+
+**v0.4.0**
+- LANGPIB-WCH, VXI-11:
+  - **SRQ events:** the interrupt channel (create_intr_chan, device_enable_srq) delivers service requests to VISA
+    clients, also when USBTMC polls the instrument first. The channel goes to the client's own address.
+  - **Interface links:** `gpib0` alone, with device_docmd: send command, bus status, ATN, REN, bus address and IFC.
+    Bus scans, group trigger and interface clear (DCL) work.
+  - **Conformance:** fixes checked rule by rule against VXI-11, VXI-11.2/.3, VPP-4.3 and the E5810 guide
+    (`gpib-core/docs/vxi11-conformance.md`). This covers locks and their timeouts, io_timeout, oversized writes,
+    `inst0,PAD`/`hpibN` names, a `net vxi` interface name, 16 links and error codes.
+  - **Start-up:** VXI-11 listens from power-on. Calls made during the instrument search wait for it instead of
+    failing.
+  - **Vanished clients:** a client that disappears is dropped after about 45 s (was 2 h 11 min), with its locks and
+    bus hold.
+- LANGPIB-WCH, other:
+  - **NetFinder:** Prologix NetFinder discovery (UDP 3040).
+  - **Start-up ID:** a web page setting for the start-up ID query.
+  - **AutoIP sooner:** with no DHCP server the address comes after 6 s of DHCP tries (was 14 s).
+  - **Logging:** the instrument search is logged on the UART, and VXI-11 events go into the bus trace.
+- **All boards:** `++ver` and the web page report the full X.Y.Z version (v0.3.0 reported 0.3).
 
 **v0.3.0**
 - Prologix: writes to a slow listener (plotters) time out per byte, not after 10 s for the whole line; stopping

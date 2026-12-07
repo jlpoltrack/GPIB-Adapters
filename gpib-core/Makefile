@@ -29,12 +29,14 @@ test:
 	@$(BUILD)/test/test_http
 	@$(HOSTCC) $(TFLAGS) test/test_trace.c src/trace.c -o $(BUILD)/test/test_trace
 	@$(BUILD)/test/test_trace
+	@$(HOSTCC) $(TFLAGS) -DAPP_FW_VERSION='"1.23.4"' test/test_netfinder.c src/netfinder.c -o $(BUILD)/test/test_netfinder
+	@$(BUILD)/test/test_netfinder
 
 # VXI-11 server with a simulated instrument; timeouts on the wall clock (SIM_WALL_CLOCK)
 host:
 	@mkdir -p $(BUILD)/host
 	@$(HOSTCC) $(FLAGS) -O1 -g -DSIM_WALL_CLOCK host/vxi11_host.c sim/sim_scpi.c src/vxi11.c src/instr.c src/miniparser.c \
-		src/settings.c src/scpi_raw.c src/prologix.c src/netcfg.c src/http.c $(SIM) -o $(BUILD)/host/vxi11_host
+		src/settings.c src/scpi_raw.c src/prologix.c src/netcfg.c src/http.c src/netfinder.c $(SIM) -o $(BUILD)/host/vxi11_host
 
 clean:
 	rm -rf $(BUILD)

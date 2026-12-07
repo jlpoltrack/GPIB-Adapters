@@ -1,4 +1,5 @@
 pyvisa
 pyvisa-py
 python-vxi11
+prologix-netfinder  # tools/netfinder_check.py
 standard-xdrlib  # python-vxi11 needs xdrlib, removed in Python 3.13

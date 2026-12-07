@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""VXI-11 interoperability check with real clients (PyVISA-py and python-vxi11).
+"""VXI-11 interoperability check with real clients (PyVISA-py and python-vxi11), interface links included.
 
 Against the host server (Firmware: make host; build/host/vxi11_host):
     .venv/bin/python tools/vxi11_check.py
 Against a board (instrument answering *IDN?; the simulator-only commands are skipped):
     .venv/bin/python tools/vxi11_check.py 192.168.1.50 --board
 An instrument without *IDN? (it answers with a reading): --expect REGEX, e.g. '^[+-][0-9.]+E[+-][0-9]' for an HP 3456A.
+SRQ events on a board: --srq-cmd CMD, a command that makes the instrument request service (the simulator's is SRQ);
+without it the board run checks only the interrupt channel's set-up.
 """
 import argparse
 import re
+import socket
+import struct
 import sys
 import threading
 import time
@@ -36,12 +40,123 @@ def expect_error(fn, code_name):
     return False, "no error"
 
 
+def recv_srq(conn, timeout=3.0):
+    """one device_intr_srq record from the interrupt channel: its handle, or None"""
+    conn.settimeout(timeout)
+    buf = b""
+    try:
+        while len(buf) < 4 or len(buf) < 4 + (struct.unpack(">I", buf[:4])[0] & 0x7FFFFFFF):
+            chunk = conn.recv(4096)
+            if not chunk:
+                return None
+            buf += chunk
+    except socket.timeout:
+        return None
+    w = struct.unpack(">11I", buf[4:48])  # xid, CALL, rpcvers, prog, vers, proc, cred (2), verf (2), handle length
+    if w[1:6] != (0, 2, 0x0607B1, 1, 30):
+        return None
+    return buf[48:48 + w[10]]
+
+
+def check_intr(host, srq_cmd):
+    """interrupt channel and device_intr_srq (VXI-11 B.6.82-B.6.95, B.6.110; VXI-11.2 B.4.13-B.4.14)"""
+    v = vxi11.Instrument(host, "inst0")
+    v.timeout = 3
+    v.open()
+    c = v.client
+    my_ip = c.sock.getsockname()[0]
+    lsock = socket.socket()
+    lsock.bind((my_ip, 0))
+    lsock.listen(1)
+    lsock.settimeout(3)
+    ip_int = struct.unpack(">I", socket.inet_aton(my_ip))[0]
+    port = lsock.getsockname()[1]
+
+    check("create_intr_chan UDP: 8", c.create_intr_chan(ip_int, port, 0x0607B1, 1, 1) == 8)
+    check("destroy_intr_chan without one: 6", c.destroy_intr_chan() == 6)
+    err = c.create_intr_chan(ip_int, port, 0x0607B1, 1, 0)
+    check("create_intr_chan", err == 0, f"error {err}")
+    try:
+        conn, _ = lsock.accept()
+    except socket.timeout:
+        check("interrupt channel connects back", False)
+        v.close()
+        return
+    check("interrupt channel connects back", True)
+    check("second create_intr_chan: 29", c.create_intr_chan(ip_int, port, 0x0607B1, 1, 0) == 29)
+    check("enable_srq bad link: 4", c.device_enable_srq(v.link + 1000, True, b"x") == 4)
+
+    if srq_cmd:
+        v.write(srq_cmd)  # requests service while disabled: nothing sent
+        time.sleep(0.3)
+        check("no event while disabled", recv_srq(conn, 0.5) is None)
+        check("enable_srq", c.device_enable_srq(v.link, True, b"chk-handle") == 0)
+        got = recv_srq(conn)
+        check("SRQ already true at enable: event with the handle", got == b"chk-handle", repr(got))
+        stb = v.read_stb()
+        check("read_stb shows RQS", stb & 0x40, f"stb {stb:#x}")
+        v.write(srq_cmd)
+        got = recv_srq(conn)
+        check("SRQ edge: event with the handle", got == b"chk-handle", repr(got))
+        v.read_stb()
+    else:
+        check("enable_srq", c.device_enable_srq(v.link, True, b"chk-handle") == 0)
+
+    check("destroy_intr_chan", c.destroy_intr_chan() == 0)
+    conn.settimeout(3)
+    try:
+        closed = conn.recv(16) == b""
+    except (socket.timeout, ConnectionResetError):
+        closed = False
+    check("channel closed by the server", closed)
+    check("destroy_intr_chan again: 6", c.destroy_intr_chan() == 6)
+    conn.close()
+    lsock.close()
+    v.close()
+
+
+def check_interface(host):
+    """interface link (gpib0) and device_docmd, as python-vxi11's InterfaceDevice uses them (VXI-11.2 B.1.3, B.4, B.5)"""
+    g = vxi11.InterfaceDevice(host, "gpib0")
+    g.timeout = 3
+    g.open()  # reads the bus address with docmd bus status
+    check("interface link: bus address 0", g._bus_address == 0, f"{g._bus_address}")
+    check("bus status: system controller, controller in charge, REN",
+          (g.is_system_controller(), g.is_controller_in_charge(), g.test_ren()) == (1, 1, 1))
+    code = g.client.device_remote(g.link, 0, 0, 3000)
+    check("device_remote on the interface: 8", code == 8, f"error {code}")
+
+    t0 = time.time()
+    found = [f for f in g.find_listeners() if isinstance(f, int)]  # send command, ATN false, NDAC
+    check("bus scan (send command, ATN, NDAC)", found, f"listeners {found}, {time.time() - t0:.1f} s")
+    if found:
+        pad = found[0]
+        me = g._bus_address
+        g.send_command(bytes([0x3F, 0x5F, 0x40 | me, 0x20 | pad]))  # UNL UNT MTA LAD
+        check("talker addressed: bus status", (g.is_talker(), g.is_listener()) == (1, 0))
+        g.write_raw(b"*IDN?\n")
+        g.send_command(bytes([0x3F, 0x5F, 0x20 | me, 0x40 | pad]))  # UNL UNT MLA TAD
+        reply = g.read_raw().decode(errors="replace")
+        check(f"query through the interface (GPIB {pad})", good(reply), reply.strip())
+
+    # find_listeners leaves its last address listening: a device link must still get through
+    v = vxi11.Instrument(host, "inst0")
+    v.timeout = 3
+    check("device link after a bus scan", good(v.ask("*IDN?")))
+    v.close()
+    g.send_command(bytes([0x3F, 0x5F]))
+    g.send_ifc()
+    check("IFC", True)
+    g.close()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("host", nargs="?", default="127.0.0.1")
     ap.add_argument("--pmap-port", type=int, default=111, help="portmapper port, if the server isn't on 111")
     ap.add_argument("--board", action="store_true", help="real instrument: skip the simulator's test commands")
     ap.add_argument("--expect", default=",", help="regex a reply to *IDN? must contain (default: a comma)")
+    ap.add_argument("--srq-cmd", help="command that makes the instrument request service (default: SRQ, simulator only)")
     a = ap.parse_args()
     global good
     good = re.compile(a.expect).search
@@ -148,6 +263,9 @@ def main():
         v.timeout = 3
         check("python-vxi11 after abort", good(v.ask("*IDN?")))
     v.close()
+
+    check_intr(a.host, a.srq_cmd or (None if a.board else "SRQ"))
+    check_interface(a.host)
 
     rm.close()
     print("all passed" if ok else "FAILURES")
