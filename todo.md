@@ -46,14 +46,16 @@ copies in `gpib-core/docs/specs/`, see AGENTS.md) and update that checklist with
   6 s); RFC 3927 rules out keeping it without probing. The longer gaps seen from the Mac are macOS's ARP hold with
   a direct cable (LANGPIB-WCH `docs/firmware.md`, DHCP item).
 
+- HP 3456A at GPIB 6 (a non-488.2 instrument; start-up ID `GPIB_06_<UID>`): `vxi11_check.py --board --expect
+  '^[+-][0-9.]+E[+-][0-9]' --srq-cmd SM020QQ9` all passed (stb 0x50; bus scan found GPIB 6 in 0.3 s). `SM004` (SRQ
+  on data ready) is no SRQ test: in free run the next conversion clears the request before readstb gets there.
+
 ### Still to run
 
 - Interface links with a vendor driver: Keysight Connection Expert's "remote GPIB interface" (Windows): add the
   adapter, scan, query the 66332A; and a group trigger (send command UNL + listen addresses, then device_trigger on
   `gpib0`). Watch whether Connection Expert leaves instruments addressed while idle: that keeps USBTMC and Prologix
   off the bus until it unaddresses or closes the link.
-- `vxi11_check.py --board` with the HP 3456A (`--expect '^[+-][0-9.]+E[+-][0-9]'`, `--srq-cmd SM004`), a non-488.2
-  instrument.
 - SRQ events with a VISA that uses the interrupt channel (NI or Keysight VISA on Windows: `viEnableEvent` with
   `VI_EVENT_SERVICE_REQ`).
 
