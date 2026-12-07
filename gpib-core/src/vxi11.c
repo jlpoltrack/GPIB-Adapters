@@ -148,6 +148,7 @@ static link_t     *s_holder;      /* link that left its instrument addressed (a 
 static uint8_t     s_rr;
 static bool        s_hold;        /* vxi_hold_bus(): the board's instrument search still has the bus */
 static bool        s_srq;         /* the SRQ line at the last vxi_task() */
+static uint32_t    s_rqs;         /* gpib_rqs_count() at the last vxi_task() */
 static bool        s_ren;         /* REN for our jobs: docmd REN control turns it off, device_remote on */
 static uint32_t    s_intr_xid;
 
@@ -695,11 +696,15 @@ static void enable_srq(vxi_conn_t *c, xdr_in_t *in)
 		send_srq(l);
 }
 
-/* on SRQ's FALSE to TRUE edge, every enabled link with a channel hears of it (VXI-11.2 B.4.13, B.4.15) */
+/* on SRQ's FALSE to TRUE edge, every enabled link with a channel hears of it (VXI-11.2 B.4.13, B.4.15); also an edge
+ * a serial poll cleared between two passes (USBTMC polls as soon as it sees SRQ): RQS found while we saw it FALSE */
 static void srq_task(void)
 {
 	bool srq = gpib_srq();
-	if (srq && !s_srq)
+	uint32_t rqs = gpib_rqs_count();
+	bool missed = !s_srq && (rqs != s_rqs);
+	s_rqs = rqs;
+	if ((srq && !s_srq) || missed)
 		for (unsigned i = 0; i < VXI_MAX_LINKS; i++) {
 			link_t *l = &s_links[i];
 			if (l->used && l->srq_on && (l->conn->intr == INTR_UP))
@@ -1104,6 +1109,7 @@ void vxi_init(void)
 	s_holder = NULL;
 	s_hold = false;
 	s_srq = false;
+	s_rqs = gpib_rqs_count();
 	s_ren = true;
 }
 

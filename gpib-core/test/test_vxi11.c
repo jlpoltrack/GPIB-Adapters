@@ -1231,6 +1231,25 @@ static void test_intr(void)
 	raise_srq(d, true);
 	assert(s_intr.nrec == 9);
 
+	/* an SRQ another front end polls away between two passes still reaches the client (USBTMC polls on SRQ);
+	 * one it polls after we saw it doesn't send a second event */
+	raise_srq(d, false);
+	int nrec = s_intr.nrec;
+	uint8_t sb = 0;
+	gpib_job_t sp = { .op = GPIB_OP_SPOLL, .addr = 5, .buf = &sb, .timeout_ms = 1000 };
+	d->srq = true;
+	assert(gpib_submit(&sp, GPIB_OWNER_TMC));
+	while (sp.status == GPIB_PENDING)
+		gpib_task();
+	assert((sp.status == GPIB_OK) && (sb & 0x40) && !d->srq);
+	spin(10);
+	assert(s_intr.nrec == nrec + 2); /* l1 and l2 enabled */
+	raise_srq(d, true);
+	assert(s_intr.nrec == nrec + 4);
+	assert(gpib_submit(&sp, GPIB_OWNER_TMC));
+	spin(1000);
+	assert((sb & 0x40) && (s_intr.nrec == nrec + 4));
+
 	/* a channel the client dropped is gone: destroy answers 6, create works again */
 	vxi_intr_result(c, false);
 	o = call(CORE, 1, DESTROY_INTR_CHAN);

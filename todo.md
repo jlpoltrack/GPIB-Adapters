@@ -36,22 +36,26 @@ copies in `gpib-core/docs/specs/`, see AGENTS.md) and update that checklist with
   scan, IFC). A scan's leftover addressing kept a Prologix query (TCP 1234) waiting; closing the interface link
   released it at once.
 
+- Clear and trigger (output off, CURR restored): SDC on `inst0` and DCL on `gpib0` each dropped a pending `*IDN?`
+  reply; a device trigger and a group trigger (UNL UNT MTA LAD5, then device_trigger on `gpib0`) each applied an armed
+  `CURR:TRIG` (`INIT:NAME TRAN`; bare `INIT` is refused); a GET with nobody addressed did nothing.
+- SRQ with USBTMC in use: SRQ raised over USB never reached a VXI-11 client, as USBTMC serial-polled it away before
+  VXI-11 saw the line; fixed (an RQS poll now counts as an edge), then 3/3 events, no duplicates, and
+  `vxi11_check.py --board` all passed again.
+- Address drop after a reset: the board has its AutoIP address 14-16 s after a reset (DHCP tries cut from 14 to
+  6 s); RFC 3927 rules out keeping it without probing. The longer gaps seen from the Mac are macOS's ARP hold with
+  a direct cable (LANGPIB-WCH `docs/firmware.md`, DHCP item).
+
 ### Still to run
 
-- Right after a reset the adapter answers on its old link-local address for a few seconds, then drops off (Python:
-  "No route to host"; a POST timed out) until the log prints `net: address ... (AutoIP)`, apparently when DHCP gives
-  up and AutoIP claims the address again. This probably also explains the one query that failed in the Mac's TCP
-  connect (errno 60 after 75 s) right after a power cycle. Find out what lwIP's DHCP/AutoIP does with the address
-  in that window (net.c), and whether a remembered AutoIP address can be kept up throughout.
 - Interface links with a vendor driver: Keysight Connection Expert's "remote GPIB interface" (Windows): add the
   adapter, scan, query the 66332A; and a group trigger (send command UNL + listen addresses, then device_trigger on
   `gpib0`). Watch whether Connection Expert leaves instruments addressed while idle: that keeps USBTMC and Prologix
   off the bus until it unaddresses or closes the link.
 - `vxi11_check.py --board` with the HP 3456A (`--expect '^[+-][0-9.]+E[+-][0-9]'`, `--srq-cmd SM004`), a non-488.2
   instrument.
-- Clear and trigger on an instrument that shows them.
 - SRQ events with a VISA that uses the interrupt channel (NI or Keysight VISA on Windows: `viEnableEvent` with
-  `VI_EVENT_SERVICE_REQ`), and once with USB (USBTMC) in use at the same time.
+  `VI_EVENT_SERVICE_REQ`).
 
 ## 2. Release
 

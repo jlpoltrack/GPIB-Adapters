@@ -78,7 +78,7 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | B.3.1-B.3.4 | Link, lock and abort handled in the gateway | ok | Aborting a running job resets the bus with IFC |
 | B.4.1, B.4.3 | write = SEND, read = RECEIVE | ok? | UNT, MTA, UNL, LAD; UNL, MLA, TAD |
 | B.4.5, B.4.7, B.4.9, B.4.11, B.4.16 | clear, trigger, remote, local, readstb as IEEE 488.2 sequences | ok? | All start with UNL now |
-| B.4.13-B.4.15 | SRQ to the client | ok | On the SRQ line's FALSE to TRUE edge (polled each main-loop pass), and when a link is enabled (from disabled) while SRQ is already true; nothing else |
+| B.4.13-B.4.15 | SRQ to the client | ok | On the SRQ line's FALSE to TRUE edge (polled each main-loop pass), also an edge another front end's serial poll cleared between two passes (`gpib_rqs_count()`), and when a link is enabled (from disabled) while SRQ is already true; nothing else |
 | B.5.2 | docmd on a device link: 8 | ok | |
 
 ## VXI-11.3 (the `inst0` alias)
@@ -94,8 +94,9 @@ as above. Until the instrument search ends, `inst0` is refused (3) and other cal
 - VISA must support SRQ events on TCP/IP sessions (5.1.54): over VXI-11 only the interrupt channel delivers them.
   pyvisa-py doesn't use it (no events on TCP/IP); `tools/vxi11_check.py` plays the client side with python-vxi11's
   raw calls. The client reads the status byte with device_readstb, which clears RQS. USBTMC (LANGPIB-WCH's USB side)
-  serial-polls SRQ by itself while it was the bus's last user: a VXI-11 client then still gets its event, but its
-  readstb may find RQS already cleared.
+  serial-polls SRQ by itself while it was the bus's last user, often before VXI-11 sees the line: a VXI-11 client
+  still gets its event (an RQS poll counts as an edge), but its readstb finds RQS already cleared (board 1,
+  2026-12-07).
 - `viGpibControlREN` maps to device_remote / device_local (6.5.6, Obs 6.5.1).
 - Exclusive locks only; VISA keeps shared locks on the PC (§3.6.1.6). VXI-11 locks don't keep out USBTMC, raw 5025
   or Prologix here.

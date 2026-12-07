@@ -31,7 +31,7 @@
 #define LWIP_DHCP                   1
 #define LWIP_AUTOIP                 1
 #define LWIP_DHCP_AUTOIP_COOP       1
-#define LWIP_DHCP_AUTOIP_COOP_TRIES 3   /* about 10 s of DHCP before a link-local address */
+#define LWIP_DHCP_AUTOIP_COOP_TRIES 2   /* AutoIP 6 s after DHCP starts (3: 14 s); DHCP keeps trying meanwhile */
 #define LWIP_DHCP_DOES_ACD_CHECK    0
 #define LWIP_NETIF_HOSTNAME         1
 #define LWIP_NETIF_STATUS_CALLBACK  1

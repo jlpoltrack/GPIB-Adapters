@@ -105,6 +105,12 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
   `gpib-core/.venv`; their source shows the call order). Reason: the spec alone suggested a strict bus hold for
   interface links, but python-vxi11's bus scan never unaddresses, so the design had to change after it was built
   (2026-12-07).
+- **gpib-core: a front end that reports SRQ must also count serial polls that found RQS (`gpib_rqs_count()`), not
+  only watch the line.** Reason: USBTMC polls as soon as SRQ rises, often within one main-loop pass, so VXI-11 never
+  saw the line true and its client got no event (board 1, 2026-12-07).
+- **LANGPIB-WCH: time a reset by the board's log, not by connecting from a Mac cabled straight to it.** Reason: the
+  link drop sends macOS's 169.254/16 traffic over Wi-Fi, and the failed ARP holds the route REJECT for 20 s, so the
+  Mac sees up to 40 s where the board took 15 (2026-12-07).
 - **gpib-core: `make -C gpib-core host` before running `tools/vxi11_check.py` against the host server.** Reason:
   `make test` doesn't rebuild `build/host/vxi11_host`, and a stale server gave a false failure (2026-12-07).
 - **gpib-core code that the USB boards link (trace.c, prologix.c, usbtmc.c...) must not call `snprintf`/`printf`.**

@@ -426,8 +426,12 @@ Not yet tested on a board (board 1). Tick each off here with the result.
 - [x] DHCP from a real server: board 1 on a home router got a lease (192.168.1.109), answers ping and
   `langpib-92ce.local` (2026-11-21, no instrument: the instrument ports refuse until one is found, as designed; since then the web page
   on 80 runs from start-up).
-  Cabled straight to a Mac, the board answers ping 23 s after a reset (instrument search, ~10 s of DHCP tries, then
-  AutoIP's probes); `bringup.py net` straight after a flash fails ping and HTTP for that reason, not a fault.
+  With no DHCP server the board's log shows the AutoIP address 14-16 s after a reset (link up 1.9 s, 6 s of DHCP
+  tries, `LWIP_DHCP_AUTOIP_COOP_TRIES` 2, then 6-9 s of address probing, which RFC 3927 requires before reuse);
+  `bringup.py net` straight after a flash fails ping and HTTP for that reason, not a fault. Cabled straight to a Mac
+  it can take the Mac up to 40 s: the reset drops the link, macOS routes 169.254/16 over Wi-Fi meanwhile, and the
+  failed ARP there leaves the board's host route REJECT for `net.link.ether.inet.host_down_time` (20 s); time the
+  board by its log (2026-12-07).
 - [ ] Long run (hours, traffic on all ports): no `rx_missed` growth, no lwIP memory exhaustion, no resets.
   15 min done (2026-11-21): ~700 x 3005-byte VXI-11 writes to an HP 66332A (2.1 MB), 0 bad, with web page load
   alongside; no reset. The `loop:` line now carries the Ethernet counters: in the 4 min load above, 93 of 332k RX

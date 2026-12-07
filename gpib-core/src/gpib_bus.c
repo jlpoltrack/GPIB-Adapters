@@ -42,7 +42,8 @@ static gpib_job_t *s_active;
 static gpib_job_t *s_suspended;          /* job a priority job cut into */
 static gpib_job_t  s_unaddr;
 static int8_t      s_lock = -1;          /* owner with an instrument left addressed */
-static bool        s_lock_raw;           /* ... by GPIB_OP_COMMAND: a serial poll undoes it, ending the hold */
+static uint32_t    s_rqs;                /* serial polls that found RQS */
+static bool        s_lock_raw;          /* ... by GPIB_OP_COMMAND: a serial poll undoes it, ending the hold */
 static uint8_t     s_rr;
 
 /* ADDR_RAW: GPIB_OP_COMMAND left instruments addressed; it lasts until the commands seen unaddress them */
@@ -257,6 +258,8 @@ static void release(gpib_job_t *j, gpib_status_t status)
 
 static void finish(gpib_job_t *j, gpib_status_t status)
 {
+	if ((status == GPIB_OK) && (j->op == GPIB_OP_SPOLL) && (j->buf[0] & 0x40))
+		s_rqs++;
 	if (status != GPIB_OK) {
 		recover();
 		s_error = (gpib_error_t){ status, s_phase, j->op, j->addr };
@@ -632,6 +635,11 @@ bool gpib_unplugged(void)
 bool gpib_srq(void)
 {
 	return phy_srq();
+}
+
+uint32_t gpib_rqs_count(void)
+{
+	return s_rqs;
 }
 
 bool gpib_holds_bus(uint8_t owner)
