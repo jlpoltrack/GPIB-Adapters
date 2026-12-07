@@ -3,7 +3,10 @@
 #include "scpi_raw.h"
 #include "prologix.h"
 #include "http.h"
+#include "netfinder.h"
 #include "lwip/tcp.h"
+#include "lwip/udp.h"
+#include "lwip/sys.h"
 
 /* One listening port and its client. Input stays in the pbuf chain until the protocol reads it, and the window opens
  * as it does (tcp_recved), so TCP holds a client off while the bus is busy. With no client, output is discarded. */
@@ -187,8 +190,39 @@ static void raw_reset(void *proto) { scpi_raw_reset(proto); }
 static void px_reset(void *proto) { prologix_reset(proto); }
 static void http_reset_(void *proto) { http_reset(proto); }
 
+/* Broadcast back: nfcli receives on a second socket of the sending port, which a unicast reply wouldn't reach,
+ * and an adapter on another subnet (AutoIP) has no route to the sender. Uptime wraps with sys_now (49 days). */
+static void on_netfinder(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *addr, u16_t port)
+{
+	uint8_t req[12], resp[NETFINDER_REPLY_LEN];
+	netcfg_status_t st = { 0 };
+	u16_t n = pbuf_copy_partial(p, req, sizeof(req), 0);
+
+	(void)arg;
+	(void)addr;
+	pbuf_free(p);
+	if (!board_net_status(&st) || !netfinder_reply(req, n, &st, sys_now() / 1000u, resp))
+		return;
+	struct pbuf *q = pbuf_alloc(PBUF_TRANSPORT, sizeof(resp), PBUF_RAM);
+	if (!q)
+		return;
+	pbuf_take(q, resp, sizeof(resp));
+	udp_sendto(pcb, q, IP4_ADDR_BROADCAST, port);
+	pbuf_free(q);
+}
+
+static void netfinder_init(void)
+{
+	struct udp_pcb *pcb = udp_new_ip_type(IPADDR_TYPE_V4);
+	if (pcb && (udp_bind(pcb, IP4_ADDR_ANY, NETFINDER_PORT) == ERR_OK))
+		udp_recv(pcb, on_netfinder, NULL);
+	else if (pcb)
+		udp_remove(pcb);
+}
+
 void sockets_lwip_web_init(void)
 {
+	netfinder_init();
 	for (int i = 0; i < SOCKETS_HTTP_CONNS; i++)
 		s_http_port[i] = (tcp_port_t){ .reset = http_reset_, .proto = &s_http[i] };
 	listen_on(&s_http_l, HTTP_PORT);

@@ -13,7 +13,7 @@
 #define MEMP_NUM_PBUF               16
 #define MEMP_NUM_TCP_PCB            16  /* VXI-11 6, 5025 1, 1234 1, HTTP 3, plus closing ones (TIME_WAIT reused) */
 #define MEMP_NUM_TCP_PCB_LISTEN     6   /* portmapper, VXI-11 core and abort, 5025, 1234, 80 */
-#define MEMP_NUM_UDP_PCB            5   /* DHCP, portmapper, mDNS, spare */
+#define MEMP_NUM_UDP_PCB            5   /* DHCP, portmapper, mDNS, NetFinder, spare */
 #define MEMP_NUM_TCP_SEG            32
 
 #define LWIP_ARP                    1

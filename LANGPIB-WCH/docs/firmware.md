@@ -165,6 +165,13 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
   TXT keys LXI asks for (Manufacturer, Model, SerialNumber, FirmwareVersion). Re-announced when the address changes.
   Needs IGMP and MACFFR.PAM. Check from the Mac: `dns-sd -B _vxi-11._tcp`, `dns-sd -B _lxi._tcp`,
   `ping langpib-XXXX.local`, PyVISA `TCPIP::langpib-XXXX.local::INSTR`.
+- **Prologix NetFinder** (gpib-core `netfinder.c`, UDP 3040, from start-up): Prologix's NetFinder and nfcli list the
+  adapter with its MAC, address, mask, gateway, DHCP or static, firmware version (`X.Y.Z.0`), uptime and hostname. The
+  reply is broadcast to the sender's port, as nfcli listens on a second socket of that port and an AutoIP adapter
+  has no route back. Discovery only: the settings change (and NetFinder's flash, reboot and MAC commands) gets no
+  reply, so the tools report a failed update; use `++net` or the web page. Check: gpib-core
+  `tools/netfinder_check.py [--mac <mac>] [--ip <ip>]` (the PyPI port's request and parser; the port's own `nfcli
+  list` scans interfaces on Linux only). Passes against `vxi11_host` and on board 1 (see "Still to verify").
 - **Web page** (gpib-core `http.c`, TCP 80, three connections, a new one replaces the oldest):
   - `/`: the instrument (GPIB address, `*IDN?`, VISA strings), the network (address, mask, gateway, MAC), serial and
     firmware, and a form for the network settings (`POST /net`, the same `net` command; invalid values are refused
@@ -350,6 +357,12 @@ older ones left the flash half unlocked after the mass erase, and the next secto
 ## Still to verify
 
 Not yet tested on a board (board 1). Tick each off here with the result.
+
+**NetFinder (added 2026-12-07)**
+- [x] AutoIP, no instrument (board 1 cabled to the Mac's en0, 2026-12-07): gpib-core `tools/netfinder_check.py
+  --mac <board MAC> --ip <board IP>` passes (MAC, 169.254 address and mask, 0.3.0.0, hostname, uptime); the 0.3.0
+  release before it gave no answer. `--iface <it>` pins the broadcast when the Mac has several wired interfaces.
+- [ ] By DHCP on the LAN, with an instrument; Prologix's Windows NetFinder lists it, if a PC is at hand.
 
 **GPIB (needs J3)**
 - [x] After fitting J3 (2026-11-21): USB still enumerates (SIM build), so D+/D- aren't shorted under J3's west seat;

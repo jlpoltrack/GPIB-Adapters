@@ -1,6 +1,6 @@
 /* VXI-11 server on the host: the firmware's vxi11.c, gpib_bus.c and instr.c behind POSIX sockets, with a
  * simulated SCPI instrument on the simulated bus; plus raw SCPI on TCP 5025 and Prologix on 1234 (scpi_raw.c,
- * prologix.c) and the web page on 8080 (http.c). For testing clients without hardware (make host).
+ * prologix.c), the web page on 8080 (http.c) and NetFinder discovery on UDP 3040 (netfinder.c). For testing clients without hardware (make host).
  *   build/host/vxi11_host [-p portmap_port] [-w web_port]   (default 111: macOS lets users bind it on INADDR_ANY) */
 
 #include <errno.h>
@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -27,6 +28,7 @@
 #include "board.h"
 #include "http.h"
 #include "netcfg.h"
+#include "netfinder.h"
 
 /* --- board fakes ------------------------------------------------------------------------------------- */
 
@@ -57,7 +59,7 @@ bool trace_enabled(void) { return s_trace_on; }
 
 /* --- sockets ----------------------------------------------------------------------------------------- */
 
-#define MAX_FDS (3 + 1 + 2 + 1 + VXI_MAX_CONNS)
+#define MAX_FDS (3 + 1 + 2 + 1 + 1 + VXI_MAX_CONNS)
 
 typedef struct {
 	int         fd;
@@ -235,6 +237,22 @@ static void idle(void)
 {
 }
 
+/* NetFinder: the reply goes to the broadcast address, as on the board (sockets_lwip.c) */
+static void netfinder(int fd, time_t start)
+{
+	uint8_t req[64], resp[NETFINDER_REPLY_LEN];
+	struct sockaddr_in from;
+	socklen_t fl = sizeof(from);
+	netcfg_status_t st = { 0 };
+	ssize_t r = recvfrom(fd, req, sizeof(req), 0, (struct sockaddr *)&from, &fl);
+
+	board_net_status(&st);
+	if ((r > 0) && netfinder_reply(req, (uint32_t)r, &st, (uint32_t)(time(NULL) - start), resp)) {
+		from.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+		sendto(fd, resp, sizeof(resp), 0, (struct sockaddr *)&from, fl);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	uint16_t pmap_port = VXI_PORTMAP_PORT, web_port = 8080;
@@ -270,14 +288,16 @@ int main(int argc, char **argv)
 		s_streams[i].port = (port_t){ st_read, st_write_room, st_write, st_flush, &s_streams[i], NULL };
 	scpi_raw_init(&s_raw, &s_streams[0].port);
 	prologix_init(&s_px, &s_streams[1].port, GPIB_OWNER_PX_NET);
-	int web_lfd = listen_on(SOCK_STREAM, web_port);
+	int web_lfd = listen_on(SOCK_STREAM, web_port), nf_fd = listen_on(SOCK_DGRAM, NETFINDER_PORT), one = 1;
+	setsockopt(nf_fd, SOL_SOCKET, SO_BROADCAST, &one, sizeof(one));
+	time_t start = time(NULL);
 	for (int i = 0; i < WEB_CONNS; i++) {
 		s_web[i].port = (port_t){ st_read, st_write_room, st_write, st_flush, &s_web[i], st_close };
 		http_init(&s_http[i], &s_web[i].port);
 	}
 	printf("VXI-11 on TCPIP::127.0.0.1::inst0::INSTR (portmapper %u, core %u, abort %u); raw SCPI on %u, Prologix on %u, "
-	       "web page on http://127.0.0.1:%u/\n",
-	       pmap_port, VXI_CORE_PORT, VXI_ABORT_PORT, SOCKETS_RAW_PORT, SOCKETS_PROLOGIX_PORT, web_port);
+	       "web page on http://127.0.0.1:%u/, NetFinder on UDP %u\n",
+	       pmap_port, VXI_CORE_PORT, VXI_ABORT_PORT, SOCKETS_RAW_PORT, SOCKETS_PROLOGIX_PORT, web_port, NETFINDER_PORT);
 	fflush(stdout);
 
 	for (;;) {
@@ -289,6 +309,7 @@ int main(int argc, char **argv)
 		for (int i = 0; i < 2; i++)
 			pf[n++] = (struct pollfd){ .fd = s_streams[i].lfd, .events = POLLIN };
 		pf[n++] = (struct pollfd){ .fd = web_lfd, .events = POLLIN };
+		pf[n++] = (struct pollfd){ .fd = nf_fd, .events = POLLIN };
 		for (int i = 0; i < VXI_MAX_CONNS; i++)
 			if (s_conns[i].fd >= 0) {
 				uint32_t len;
@@ -315,7 +336,9 @@ int main(int argc, char **argv)
 				stream_accept(&s_streams[i], s_streams[i].lfd);
 		if (pf[6].revents & POLLIN)
 			web_accept(web_lfd);
-		for (int i = 7; i < n; i++)
+		if (pf[7].revents & POLLIN)
+			netfinder(nf_fd, start);
+		for (int i = 8; i < n; i++)
 			if (owner[i]->fd >= 0)
 				service(owner[i], pf[i].revents);
 

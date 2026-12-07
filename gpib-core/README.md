@@ -13,7 +13,8 @@ The board-independent firmware of the GPIB adapters, shared by
 | `prologix` | Prologix-compatible `++` protocol on a byte stream (`port.h`), one instance per port (CDC, TCP 1234) |
 | `scpi_raw` | raw SCPI socket protocol (TCP 5025): lines to the instrument, a query's reply back |
 | `vxi11`, `xdr.h` | VXI-11 server (portmapper, core, abort) as a transport-independent protocol layer |
-| `vxi11_lwip`, `sockets_lwip` | VXI-11, and raw SCPI 5025 + Prologix 1234 (one client each) + HTTP 80 (three), on lwIP raw TCP |
+| `vxi11_lwip`, `sockets_lwip` | VXI-11, and raw SCPI 5025 + Prologix 1234 (one client each) + HTTP 80 (three), on lwIP raw TCP; NetFinder on UDP 3040 |
+| `netfinder` | Prologix NetFinder discovery (UDP 3040): answers the identify request only, never the settings change |
 | `settings`, `trace` | CRC-checked settings log in flash; GPIB bus trace |
 | `netcfg` | network settings (DHCP / static, hostname, update password from USB only): `!net` and `++net`; the board's network code reads them |
 | `http` | web page (`/`), LXI identification (`/lxi/identification`, schema 1.0), a network settings form and, with the board's `board_update_*()` hooks, a firmware upload (`POST /update`); on any `port_t` |
@@ -38,11 +39,12 @@ The board Makefile includes `gpib-core.mk` and adds `$(GPIB_CORE_SRC)` (plus `$(
 ## Tests
 
 ```
-make test   # host unit tests on a simulated bus: settings, bus, Prologix, instr, VXI-11
-make host   # build/host/vxi11_host: VXI-11, raw SCPI 5025, Prologix 1234, web page on 8080, a simulated instrument
+make test   # host unit tests on a simulated bus: settings, bus, Prologix, instr, VXI-11, NetFinder and more
+make host   # build/host/vxi11_host: VXI-11, raw SCPI 5025, Prologix 1234, web page on 8080, NetFinder, a simulated instrument
 python3 -m venv .venv && .venv/bin/pip install -r tools/requirements.txt
 build/host/vxi11_host & .venv/bin/python tools/vxi11_check.py   # PyVISA-py + python-vxi11 checks
 .venv/bin/python tools/sockets_check.py                          # raw SCPI and Prologix over TCP
+.venv/bin/python tools/netfinder_check.py                        # Prologix NetFinder discovery (UDP 3040)
 ```
 
 Builds use `-Wall -Wextra -Werror`, nothing suppressed.
