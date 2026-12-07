@@ -101,6 +101,10 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
   its holder lets go, `pick()` starts nothing until the bus's own unaddress has run.** Reason: a command-only job of
   another front end (SDC starts with UNL but no UNT) would inherit a talker left addressed and hold the bus for good
   (found in test, 2026-12-07).
+- **gpib-core VXI-11: before settling a behaviour, read how real clients call it** (python-vxi11 and pyvisa-py in
+  `gpib-core/.venv`; their source shows the call order). Reason: the spec alone suggested a strict bus hold for
+  interface links, but python-vxi11's bus scan never unaddresses, so the design had to change after it was built
+  (2026-12-07).
 - **gpib-core: `make -C gpib-core host` before running `tools/vxi11_check.py` against the host server.** Reason:
   `make test` doesn't rebuild `build/host/vxi11_host`, and a stale server gave a false failure (2026-12-07).
 - **gpib-core code that the USB boards link (trace.c, prologix.c, usbtmc.c...) must not call `snprintf`/`printf`.**
