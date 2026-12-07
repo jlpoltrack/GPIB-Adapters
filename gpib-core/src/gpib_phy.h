@@ -12,6 +12,8 @@ typedef enum { PHY_BUSY, PHY_DONE, PHY_NO_LISTENER } phy_status_t;
 void phy_init(void);  /* all lines released except REN (asserted), then IFC */
 void phy_ifc(void);
 void phy_ren(bool asserted);
+bool phy_ren_asserted(void);
+bool phy_ndac(void);         /* the NDAC line is low */
 void phy_atn(bool asserted); /* with the settle delays around an ATN change */
 bool phy_atn_asserted(void);
 bool phy_connected(void);    /* releases ATN to sense the bus: only between transactions */

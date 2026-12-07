@@ -17,7 +17,7 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 |---|---|---|---|
 | B.1.1-B.1.3 | Ethernet, TCP, ONC RPC + XDR | ok | Multi-fragment records accepted |
 | B.1.4 | Portmapper | ok | TCP and UDP 111: NULL, GETPORT (also for itself), DUMP (`rpcinfo -p`) |
-| B.1.5, B.2.1 | Every call implemented; core, abort and interrupt channels | ok / open | docmd |
+| B.1.5, B.2.1 | Every call implemented; core, abort and interrupt channels | ok | |
 | B.2.2-B.2.4 | In-order calls, reply after the action, I/O serialised | ok | One call per connection at a time; one VXI-11 job on the bus |
 | B.2.5, B.2.7, B.2.8 | Abort channel; one abort port; core works without it | ok | |
 | B.2.6, B.2.9, B.2.10, B.3.1 | Interrupt channel | ok | Opened by create_intr_chan (an outgoing TCP connection), one per core connection, shared by its links; device_intr_srq goes out one-way, also in the middle of a call (Perm B.3.1) |
@@ -35,7 +35,7 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | B.6.3-B.6.6 | create_link: unique lid (never 0), maxRecvSize 1024, abort port; 9 when out of links | ok | 16 links shared by all connections |
 | B.6.7 | Lock wait up to lock_timeout, else 11 and no link | ok | |
 | B.6.8, Obs B.6.2 | create_link doesn't touch the device; can't be aborted | ok | |
-| Table B.4 | Errors 1, 3, 9, 11, 21 | ok | 21 for addresses that can't exist (pad 0 or > 30, sad > 30); 3 for unknown names and SAD 7-30 |
+| Table B.4 | Errors 1, 3, 9, 11, 21 | ok | 21 for addresses that can't exist (pad > 30, sad > 30, or the adapter's own: 0 unless docmd set another); 3 for unknown names and SAD 7-30 |
 | B.6.9-B.6.12 | destroy_link frees link, lock, bus; 4 for unknown lid | ok / open | A link mid-message is unaddressed (UNL/UNT), which B.6.11 doesn't foresee |
 | B.6.13-B.6.14, Obs B.6.6 | write, END on the last byte; length 0 does nothing | ok | |
 | B.6.15-B.6.22 | write: 4, 5 (over maxRecvSize, connection kept), waitlock, 11, 15, 23, size, 17 | ok | |
@@ -50,7 +50,7 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | B.6.78-B.6.81 | unlock: 0, 4, 12 | ok | |
 | B.6.82-B.6.92 | create/destroy_intr_chan | ok | TCP only: 8 for UDP, other families, a progNum other than 0x0607B1 or a progVers other than 1; 29 if one exists; 6 if the connection fails or takes over 3 s (also for hostAddr 0 or port 0); destroy 0, or 6 with none (also once the client closed it) |
 | B.6.93-B.6.95 | enable_srq | ok | Enable flag and handle (up to 40 bytes, longer is GARBAGE_ARGS) per link, kept with or without a channel (Obs B.6.21); 4 for a bad lid; locks don't matter |
-| B.6.96-B.6.105 | docmd | open | 4 for a bad lid, else 8 |
+| B.6.96-B.6.105 | docmd: 4, 8 for unsupported cmd, byte order, lock wait, 15, 17, 23 | ok | Values in data_in and data_out in the client's byte order (network_order true: big-endian), for datasize 2 and 4; lock and timeouts as for the other calls |
 | B.6.106-B.6.109 | abort: in-progress call ends with 23 after the abort reply; 4 for a bad lid | ok | |
 | B.6.110-B.6.111 | device_intr_srq | ok | Only for enabled links with a channel, with the handle as received; lost if the client's TCP window is full (one-way, no retry) |
 
@@ -64,7 +64,17 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | B.5 | REN true after power-on | ok | Auto-ID drops REN for 100 ms once |
 | B.1.1, B.1.4 | `<intf>[,pad[,sad]]` device links | ok | `gpib0`, `gpib`, `hpibN`, `inst0`, or the name set with `net vxi` (as the E5810's configurable name) |
 | B.1.2 | gpib0 the first interface, gpibN others | ok | gpibN with N >= 1 refused (3) |
-| B.1.3, B.2.1, B.4.2/4/6/8/10/12/17, B.5.1-B.5.11 | Interface links (`gpib0` alone) and docmd | open | Needed by vendor remote-GPIB drivers (Connection Expert) and for group trigger |
+| B.1.3 | Interface name alone: a link to the interface | ok | `gpib0`, `gpib`, `hpib`/`hpibN` or the `net vxi` name; `inst0` alone stays the instrument. Its lock keeps out other interface links only |
+| B.4.2, B.4.4 | Interface write = SEND DATA BYTES, read = RECEIVE RESPONSE MESSAGE | ok? | No addressing; END on the last byte as asked |
+| B.4.6, B.4.8 | Interface clear = DCL (all), trigger = GET to the instruments addressed | ok? | DCL followed by 150 ms, as SDC; GET alone (group trigger: address the listeners with send command first) |
+| B.4.10, B.4.12, B.4.17 | Interface remote, local, readstb: 8 | ok | |
+| B.5.1, B.5.3 | Table B.1 commands only (else 8); other data_in lengths or datasizes: 5, no action | ok | Also 5 for bus status other than 1-8 |
+| B.5.5 | Send command (up to 128 bytes, with ATN), data_out = data_in | ok? | The commands sent are followed to know who is addressed; while an instrument is, USBTMC, raw 5025 and Prologix wait (as for an open message). Other VXI-11 links aren't held off (their calls re-address the bus, as on an E5810), and a serial poll ends it |
+| B.5.6, table B.2 | Bus status | ok | REN, SRQ and NDAC read now; system controller and controller in charge always 1; talker and listener from the commands sent; the bus address |
+| B.5.7, B.5.8 | ATN, REN control | ok | ATN set as a bus job (the next command or data byte sets it as it needs). REN false lasts for later VXI-11 calls until device_remote or REN true (other front ends may set it) |
+| B.5.9 | Pass control | open | Answers 17 without bus action: the firmware can't take control back |
+| B.5.10 | Bus address 0-30, else 5 | ok | Used in all addressing until reset, by every front end; a device link to it is refused (21) |
+| B.5.11 | IFC, empty data_out | ok | Ends any addressing left |
 | B.3.1-B.3.4 | Link, lock and abort handled in the gateway | ok | Aborting a running job resets the bus with IFC |
 | B.4.1, B.4.3 | write = SEND, read = RECEIVE | ok? | UNT, MTA, UNL, LAD; UNL, MLA, TAD |
 | B.4.5, B.4.7, B.4.9, B.4.11, B.4.16 | clear, trigger, remote, local, readstb as IEEE 488.2 sequences | ok? | All start with UNL now |
@@ -95,7 +105,8 @@ as above. Until the instrument search ends, `inst0` is refused (3) and other cal
 
 ## Open
 
-1. Interface links and docmd (V11.2 B.1.3, B.4.x interface variants, B.5).
+1. Pass control (V11.2 B.5.9): refused with 17. Interface links and docmd are checked on the simulated bus and
+   with python-vxi11's InterfaceDevice; a vendor driver (Keysight Connection Expert's remote GPIB interface) not yet.
 2. Secondary addresses 7-30 (gpib-core's address byte holds 0-6).
 3. Judgment calls: tie the abort connection to its core connection (B.4.5); destroy_link of a link mid-message
    unaddresses the instrument (B.6.11).

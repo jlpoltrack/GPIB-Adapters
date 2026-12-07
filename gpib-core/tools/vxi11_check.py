@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VXI-11 interoperability check with real clients (PyVISA-py and python-vxi11).
+"""VXI-11 interoperability check with real clients (PyVISA-py and python-vxi11), interface links included.
 
 Against the host server (Firmware: make host; build/host/vxi11_host):
     .venv/bin/python tools/vxi11_check.py
@@ -113,6 +113,41 @@ def check_intr(host, srq_cmd):
     conn.close()
     lsock.close()
     v.close()
+
+
+def check_interface(host):
+    """interface link (gpib0) and device_docmd, as python-vxi11's InterfaceDevice uses them (VXI-11.2 B.1.3, B.4, B.5)"""
+    g = vxi11.InterfaceDevice(host, "gpib0")
+    g.timeout = 3
+    g.open()  # reads the bus address with docmd bus status
+    check("interface link: bus address 0", g._bus_address == 0, f"{g._bus_address}")
+    check("bus status: system controller, controller in charge, REN",
+          (g.is_system_controller(), g.is_controller_in_charge(), g.test_ren()) == (1, 1, 1))
+    code = g.client.device_remote(g.link, 0, 0, 3000)
+    check("device_remote on the interface: 8", code == 8, f"error {code}")
+
+    t0 = time.time()
+    found = [f for f in g.find_listeners() if isinstance(f, int)]  # send command, ATN false, NDAC
+    check("bus scan (send command, ATN, NDAC)", found, f"listeners {found}, {time.time() - t0:.1f} s")
+    if found:
+        pad = found[0]
+        me = g._bus_address
+        g.send_command(bytes([0x3F, 0x5F, 0x40 | me, 0x20 | pad]))  # UNL UNT MTA LAD
+        check("talker addressed: bus status", (g.is_talker(), g.is_listener()) == (1, 0))
+        g.write_raw(b"*IDN?\n")
+        g.send_command(bytes([0x3F, 0x5F, 0x20 | me, 0x40 | pad]))  # UNL UNT MLA TAD
+        reply = g.read_raw().decode(errors="replace")
+        check(f"query through the interface (GPIB {pad})", good(reply), reply.strip())
+
+    # find_listeners leaves its last address listening: a device link must still get through
+    v = vxi11.Instrument(host, "inst0")
+    v.timeout = 3
+    check("device link after a bus scan", good(v.ask("*IDN?")))
+    v.close()
+    g.send_command(bytes([0x3F, 0x5F]))
+    g.send_ifc()
+    check("IFC", True)
+    g.close()
 
 
 def main():
@@ -230,6 +265,7 @@ def main():
     v.close()
 
     check_intr(a.host, a.srq_cmd or (None if a.board else "SRQ"))
+    check_interface(a.host)
 
     rm.close()
     print("all passed" if ok else "FAILURES")

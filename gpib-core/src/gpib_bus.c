@@ -10,6 +10,9 @@
 #define P_DATA          0x102
 #define P_STATUS        0x103 /* one serial poll byte */
 #define P_UNADDR_IF_END 0x104
+#define P_COMMANDS      0x105 /* job->buf sent with ATN */
+#define P_IFC           0x106
+#define P_ATN           0x107
 #define P_DELAY(ms)     (0x200 | (ms))
 
 #define UNL 0x3F
@@ -23,6 +26,7 @@
 #define GET 0x08
 #define GTL 0x01
 #define LLO 0x11
+#define DCL 0x14
 
 #define OWNER_PRIO GPIB_OWNER_PRIO
 #define OWNER_BUS  GPIB_OWNER_BUS /* the bus's own unaddress after an abort */
@@ -38,10 +42,15 @@ static gpib_job_t *s_active;
 static gpib_job_t *s_suspended;          /* job a priority job cut into */
 static gpib_job_t  s_unaddr;
 static int8_t      s_lock = -1;          /* owner with an instrument left addressed */
+static bool        s_lock_raw;           /* ... by GPIB_OP_COMMAND: a serial poll undoes it, ending the hold */
 static uint8_t     s_rr;
 
-static enum { ADDR_NONE, ADDR_WRITE, ADDR_READ } s_mode;
+/* ADDR_RAW: GPIB_OP_COMMAND left instruments addressed; it lasts until the commands seen unaddress them */
+static enum { ADDR_NONE, ADDR_WRITE, ADDR_READ, ADDR_RAW } s_mode;
 static uint8_t      s_peer;
+static uint8_t      s_my;                /* the controller's own address */
+static bool         s_lst, s_tlk;        /* an instrument may be addressed to listen, to talk (from the commands sent) */
+static bool         s_lacs, s_tacs;      /* the controller is addressed to listen, to talk */
 static uint8_t      s_q[5], s_nq, s_iq;  /* command bytes of the current step */
 static enum { IF_NONE, IF_CMD, IF_TX, IF_RX } s_inflight;
 static bool         s_delaying;
@@ -81,7 +90,7 @@ static void compile(gpib_job_t *j)
 		break;
 	case GPIB_OP_SPOLL:
 		add(j, UNL);
-		add(j, LAG);
+		add(j, LAG | s_my);
 		add(j, SPE);
 		add_addr(j, TAG);
 		add(j, P_STATUS);
@@ -125,7 +134,49 @@ static void compile(gpib_job_t *j)
 	case GPIB_OP_TALK_ONLY:
 		add(j, P_DATA);
 		break;
+	case GPIB_OP_COMMAND:
+		add(j, P_COMMANDS);
+		break;
+	case GPIB_OP_DCL: /* the delay as after SDC */
+		add(j, DCL);
+		add(j, P_DELAY(150));
+		break;
+	case GPIB_OP_GET_LISTENERS:
+		add(j, GET);
+		break;
+	case GPIB_OP_IFC:
+		add(j, P_IFC);
+		break;
+	case GPIB_OP_ATN:
+		add(j, P_ATN);
+		break;
 	}
+}
+
+/* follows what the command bytes leave addressed: for ADDR_RAW and bus status */
+static void track(uint8_t b)
+{
+	b &= 0x7F;
+	if (b == UNL) {
+		s_lst = s_lacs = false;
+	} else if (b == UNT) {
+		s_tlk = s_tacs = false;
+	} else if ((b & 0x60) == LAG) {
+		if ((b & 0x1F) == s_my)
+			s_lacs = true;
+		else
+			s_lst = true;
+	} else if ((b & 0x60) == TAG) { /* one talker: another talk address untalks the last */
+		s_tacs = (b & 0x1F) == s_my;
+		s_tlk = !s_tacs;
+	}
+	if ((s_mode == ADDR_RAW) && !s_lst && !s_tlk)
+		s_mode = ADDR_NONE;
+}
+
+static void untrack(void)
+{
+	s_lst = s_tlk = s_lacs = s_tacs = false;
 }
 
 static void queue_cmd(uint8_t b)
@@ -149,7 +200,8 @@ uint8_t gpib_last_owner(void)
 
 static void recover(void)
 {
-	phy_init();
+	phy_init(); /* IFC */
+	untrack();
 	s_mode = ADDR_NONE;
 	s_nq = s_iq = 0;
 	s_inflight = IF_NONE;
@@ -171,6 +223,8 @@ static void start(gpib_job_t *j)
 
 static void pick(void)
 {
+	if ((s_mode == ADDR_RAW) && (s_lock < 0))
+		return; /* raw addressing nobody holds: gpib_task() unaddresses first, or the next job could inherit it */
 	if (s_prio) {
 		start(s_prio);
 		return;
@@ -210,6 +264,9 @@ static void finish(gpib_job_t *j, gpib_status_t status)
 			board_led_error();
 	} else if (j->owner < GPIB_OWNERS) {
 		s_lock = (s_mode != ADDR_NONE) ? (int8_t)j->owner : -1;
+		s_lock_raw = s_mode == ADDR_RAW;
+	} else if ((j->owner == OWNER_PRIO) && s_lock_raw && (s_mode == ADDR_NONE)) {
+		s_lock = -1;
 	}
 	s_nq = s_iq = 0;
 	s_inflight = IF_NONE;
@@ -270,7 +327,10 @@ static int advance(gpib_job_t *j)
 		if (st == PHY_NO_LISTENER)
 			return A_NO_LISTENER;
 		if (s_inflight == IF_CMD) {
-			s_iq++;
+			track(s_q[s_iq++]);
+		} else if (j->op == GPIB_OP_COMMAND) {
+			s_mode = ADDR_RAW;
+			track(j->buf[j->done++]);
 		} else {
 			j->done++;
 			if (j->flags & GPIB_BYTE_TMO)
@@ -303,7 +363,8 @@ static int advance(gpib_job_t *j)
 	uint16_t p = j->prog[j->pc];
 	if (p < 0x100) {
 		queue_cmd((uint8_t)p);
-		s_mode = ADDR_NONE;
+		if (s_mode != ADDR_RAW) /* DCL, GET to the listeners: track() ends ADDR_RAW */
+			s_mode = ADDR_NONE;
 		s_phase = GPIB_PHASE_COMMAND;
 		j->pc++;
 		return A_MORE;
@@ -320,7 +381,7 @@ static int advance(gpib_job_t *j)
 		j->pc++;
 		if ((s_mode != ADDR_WRITE) || (s_peer != j->addr)) {
 			queue_cmd(UNT);
-			queue_cmd(TAG);
+			queue_cmd(TAG | s_my);
 			queue_cmd(UNL);
 			queue_addr(LAG, j->addr);
 			s_phase = GPIB_PHASE_ADDRESS;
@@ -332,7 +393,7 @@ static int advance(gpib_job_t *j)
 		j->pc++;
 		if ((s_mode != ADDR_READ) || (s_peer != j->addr)) {
 			queue_cmd(UNL);
-			queue_cmd(LAG);
+			queue_cmd(LAG | s_my);
 			queue_addr(TAG, j->addr);
 			s_phase = GPIB_PHASE_ADDRESS;
 		}
@@ -375,12 +436,33 @@ static int advance(gpib_job_t *j)
 			s_phase = GPIB_PHASE_COMMAND;
 		}
 		return A_MORE;
+	case P_COMMANDS:
+		if (j->done >= j->len) {
+			j->pc++;
+			return A_MORE;
+		}
+		s_phase = GPIB_PHASE_COMMAND;
+		phy_atn(true);
+		phy_tx_start(j->buf[j->done], false);
+		s_inflight = IF_TX;
+		return A_MORE;
+	case P_IFC: /* blocks ~10 ms, as gpib_ifc() */
+		j->pc++;
+		phy_ifc();
+		untrack();
+		s_mode = ADDR_NONE;
+		return A_MORE;
+	case P_ATN:
+		j->pc++;
+		phy_atn(j->len != 0);
+		return A_MORE;
 	}
 	return A_DONE;
 }
 
 void gpib_init(void)
 {
+	s_my = 0;
 	recover();
 }
 
@@ -557,6 +639,36 @@ bool gpib_holds_bus(uint8_t owner)
 	return s_lock == (int8_t)owner;
 }
 
+void gpib_set_address(uint8_t addr)
+{
+	s_my = addr & 0x1F;
+}
+
+uint8_t gpib_address(void)
+{
+	return s_my;
+}
+
+bool gpib_talker(void)
+{
+	return s_tacs;
+}
+
+bool gpib_listener(void)
+{
+	return s_lacs;
+}
+
+bool gpib_ndac(void)
+{
+	return phy_ndac();
+}
+
+bool gpib_ren_asserted(void)
+{
+	return phy_ren_asserted();
+}
+
 /* For the start-up scan only: 5 ms per command byte, like v2 */
 static void cmd_blocking(uint8_t b)
 {
@@ -570,6 +682,7 @@ static void cmd_blocking(uint8_t b)
 			return;
 		}
 	}
+	track(b);
 }
 
 static void lag_blocking(uint8_t addr)

@@ -14,7 +14,7 @@ from xyphro's UsbGpib, MIT). Public repo.
 | `LANGPIB-WCH/` | `Firmware/` (app, `bootloader/`, submodules in `lib/`, `tools/`), `Hardware/` (KiCad, production), `Enclosure/`, `tools/`, `docs/` (incl. `handoff.md`, `production-log.csv`) |
 | `USBGPIB-WCH/` | `Firmware/` (app, `test/`, submodule in `lib/`), `Hardware/` (KiCad, production, generated), `Enclosure/`, `docs/` (`hardware.md` pin map, `firmware.md`, `handoff.md`) |
 | `tools/` | `build_hashes.sh`, `dapboot_embedded.py` (see the refactor rule) |
-| `todo.md` | open work across the family (VXI-11 interface links, board tests, release) |
+| `todo.md` | open work across the family (board tests, release) |
 | `.github/workflows/pages.yml` | CI: builds and tests the three firmwares and the web flasher; a `v*` tag makes a release |
 
 ## Build and test
@@ -97,6 +97,12 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
 - **gpib-core: a front end that runs before `instr_startup()` ends must not submit bus jobs** (VXI-11 uses
   `vxi_hold_bus()`). Reason: the start-up scan uses `gpib_run()`, which runs `gpib_task()` and so any job already
   queued, in the middle of the scan (2026-12-07).
+- **gpib-core bus: addressing left by `GPIB_OP_COMMAND` (VXI-11 docmd) is followed byte by byte (`track()`); once
+  its holder lets go, `pick()` starts nothing until the bus's own unaddress has run.** Reason: a command-only job of
+  another front end (SDC starts with UNL but no UNT) would inherit a talker left addressed and hold the bus for good
+  (found in test, 2026-12-07).
+- **gpib-core: `make -C gpib-core host` before running `tools/vxi11_check.py` against the host server.** Reason:
+  `make test` doesn't rebuild `build/host/vxi11_host`, and a stale server gave a false failure (2026-12-07).
 - **gpib-core code that the USB boards link (trace.c, prologix.c, usbtmc.c...) must not call `snprintf`/`printf`.**
   Reason: newlib nano's printf pulls in malloc, and USBGPIB-STM32 has no `_sbrk` (link error); VXI-11 and lwIP code
   is LANGPIB-only and may (2026-12-07).

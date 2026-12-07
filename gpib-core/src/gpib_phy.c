@@ -36,6 +36,16 @@ void phy_ren(bool asserted)
 		REN_HIGH;
 }
 
+bool phy_ren_asserted(void)
+{
+	return s_ren;
+}
+
+bool phy_ndac(void)
+{
+	return NDAC_STATE == 0;
+}
+
 bool phy_atn_asserted(void)
 {
 	return !ATN_OUT_STATE;

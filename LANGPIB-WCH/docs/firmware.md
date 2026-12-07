@@ -173,7 +173,11 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
   name); up to 16 links, 6 TCP connections, keepalive on; an infinite io_timeout is 120 s, as on the E5810. SRQ
   events (VISA `VI_EVENT_SERVICE_REQ`): the interrupt channel connects back to the client (TCP only), and every link
   with SRQ enabled gets a `device_intr_srq` when the SRQ line goes true. Rule by rule: gpib-core
-  `docs/vxi11-conformance.md`. Not yet: interface links (`gpib0` alone) and `device_docmd`, which answer error 8.
+  `docs/vxi11-conformance.md`. An interface name alone (`gpib0`, `gpib`, `hpibN`, the `net vxi` name) is a link to
+  the interface (VXI-11.2): write and read without addressing, clear = DCL, trigger = GET to the instruments already
+  addressed, and `device_docmd` (send command, bus status, ATN, REN, bus address, IFC; pass control answers 17).
+  Addressing a docmd leaves keeps USBTMC, raw 5025 and Prologix off the bus until it is undone (UNL and UNT, IFC, a
+  serial poll, a call on a device link, or the link closed).
 - **Recovery:** if a static address is wrong, `++net dhcp` over the USB CDC port, then `++rst`.
 - **mDNS** (lwIP's responder, gpib-core `mdns_lwip.c`): `<hostname>.local` from start-up (default `langpib-XXXX`, the
   last two MAC bytes; the same name goes to DHCP), then once the instrument is found `_vxi-11._tcp` (111),

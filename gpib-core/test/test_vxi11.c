@@ -296,6 +296,52 @@ static uint32_t lock(vxi_conn_t *c, uint32_t lid, uint32_t flags, uint32_t lock_
 	return xdr_u32(&in);
 }
 
+static uint8_t  s_dout[256];
+static uint32_t s_dout_len;
+
+static void send_docmd(vxi_conn_t *c, uint32_t lid, uint32_t cmd, bool norder, uint32_t dsize, const void *data,
+                       uint32_t len)
+{
+	xdr_out_t o = call(CORE, 1, DOCMD);
+	xdr_put_u32(&o, lid);
+	xdr_put_u32(&o, 0);    /* flags */
+	xdr_put_u32(&o, 2000); /* io_timeout */
+	xdr_put_u32(&o, 0);    /* lock_timeout */
+	xdr_put_u32(&o, cmd);
+	xdr_put_u32(&o, norder);
+	xdr_put_u32(&o, dsize);
+	xdr_put_opaque(&o, data, len);
+	send(c, &o);
+}
+
+/* returns the error; data_out in s_dout */
+static uint32_t docmd(vxi_conn_t *c, uint32_t lid, uint32_t cmd, bool norder, uint32_t dsize, const void *data,
+                      uint32_t len)
+{
+	send_docmd(c, lid, cmd, norder, dsize, data, len);
+	xdr_in_t in = reply(c);
+	uint32_t err = xdr_u32(&in);
+	const uint8_t *p = xdr_opaque(&in, &s_dout_len, sizeof(s_dout));
+	assert(!in.err && in.pos == in.len && (!err || !s_dout_len));
+	memcpy(s_dout, p, s_dout_len);
+	return err;
+}
+
+/* GPIB commands from an interface link; data_out repeats them */
+static uint32_t gpib_cmds(vxi_conn_t *c, uint32_t lid, const char *b)
+{
+	uint32_t n = (uint32_t)strlen(b), err = docmd(c, lid, 0x020000, true, 1, b, n);
+	assert(err || ((s_dout_len == n) && !memcmp(s_dout, b, n)));
+	return err;
+}
+
+static uint32_t bus_status(vxi_conn_t *c, uint32_t lid, uint8_t which)
+{
+	uint8_t in[2] = { which, 0 }; /* little-endian: network_order false */
+	assert(docmd(c, lid, 0x020001, false, 2, in, 2) == 0 && s_dout_len == 2);
+	return s_dout[0] | ((uint32_t)s_dout[1] << 8);
+}
+
 static bool dev_got(const sim_dev_t *d, const char *s)
 {
 	bool ok = (d->in_len == strlen(s)) && !memcmp(d->in, s, d->in_len);
@@ -529,12 +575,13 @@ static void test_addresses(void)
 	}
 	assert(create_link(c, "ext,9", false, &err) == 0 && err == 3);
 	assert(create_link(c, "ext12,9", false, &err) == 0 && err == 3);
-	assert(create_link(c, "ext1", false, &err) == 0 && err == 3); /* an interface link: not yet */
+	assert(simple(c, DESTROY_LINK, link_ok(c, "ext1")) == 0); /* an interface link */
 	memset(settings.vxi_intf, 0, sizeof(settings.vxi_intf));
+	assert(create_link(c, "ext1", false, &err) == 0 && err == 3);
 	assert(create_link(c, "ext1,9", false, &err) == 0 && err == 3);
 	l2 = link_ok(c, "gpib0,9,2");
 
-	const char *bad[] = { "inst1", "gpib0", "gpib0,", "gpib1,5", "gpib0,7,7", "gpib0,7x", "com1", "", "inst0,",
+	const char *bad[] = { "inst1", "gpib1", "gpib0,", "gpib1,5", "gpib0,7,7", "gpib0,7x", "com1", "", "inst0,",
 	                      "inst00,5", ",5",
 	                      "gpib0,1234567890123456789012345678901234567890123456789012345678901234567890" };
 	for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
@@ -584,19 +631,18 @@ static void test_control(void)
 	assert(generic(c, REMOTE, lid, NULL) == 0); /* SET RWLS: the instrument is listen-addressed */
 	assert(d->ncmds == 3 && d->cmds[0] == 0x3F && d->cmds[1] == 0x25 && d->cmds[2] == 0x3F);
 
+	uint16_t n0 = d->ncmds;
+	assert(docmd(c, lid, 0x020010, true, 0, "", 0) == 8 && d->ncmds == n0); /* a device link (VXI-11.2 B.5.2) */
+	assert(docmd(c, 999, 0x020010, true, 0, "", 0) == 4);
 	xdr_out_t o = call(CORE, 1, DOCMD);
 	xdr_put_u32(&o, lid);
 	send(c, &o);
-	xdr_in_t in = reply(c);
-	assert(xdr_u32(&in) == 8 && xdr_u32(&in) == 0 && in.pos == in.len);
-	o = call(CORE, 1, DOCMD);
-	xdr_put_u32(&o, 999);
-	send(c, &o);
-	in = reply(c);
-	assert(xdr_u32(&in) == 4);
+	uint32_t stat;
+	reply_stat(c, &stat);
+	assert(stat == 4); /* GARBAGE_ARGS */
 	o = call(CORE, 1, DESTROY_INTR_CHAN);
 	send(c, &o);
-	in = reply(c);
+	xdr_in_t in = reply(c);
 	assert(xdr_u32(&in) == 6 && in.pos == in.len);
 	o = call(CORE, 1, 0); /* NULL */
 	send(c, &o);
@@ -604,7 +650,6 @@ static void test_control(void)
 	assert(in.pos == in.len);
 	o = call(CORE, 1, 99);
 	send(c, &o);
-	uint32_t stat;
 	reply_stat(c, &stat);
 	assert(stat == 3);
 	o = call(CORE, 1, WRITE); /* no arguments */
@@ -898,6 +943,143 @@ static void test_conformance(void)
 	vxi_close(c);
 }
 
+/* links to the interface and device_docmd (VXI-11.2 B.1.3, B.4, B.5) */
+static void test_interface(void)
+{
+	setup();
+	sim_dev_t *a = sim_add(5, -1), *b = sim_add(6, -1);
+	vxi_conn_t *c = vxi_open(VXI_CH_CORE), *c2 = vxi_open(VXI_CH_CORE);
+	uint32_t err, reason, stb;
+	char data[64];
+
+	/* an interface name alone is a link to the interface (B.1.3) */
+	const char *names[] = { "GPIB0", "gpib", "hpib7", "hpib" };
+	for (int i = 0; i < 4; i++)
+		assert(simple(c, DESTROY_LINK, link_ok(c, names[i])) == 0);
+	uint32_t li = link_ok(c, "gpib0"), lb = link_ok(c2, "gpib0,6");
+
+	/* refused without bus action: remote, local, readstb (B.4.10, B.4.12, B.4.17); other commands (B.5.1); sizes
+	 * other than table B.1's, bus status other than 1-8, bus address over 30 (B.5.3, B.5.10) */
+	assert(generic(c, REMOTE, li, NULL) == 8 && generic(c, LOCAL, li, NULL) == 8);
+	assert(generic(c, READSTB, li, &stb) == 8);
+	assert(docmd(c, li, 0x020005, true, 2, "\0\1", 2) == 8 && docmd(c, li, 0x030000, true, 1, "", 0) == 8);
+	static const uint8_t zeros[200];
+	uint32_t bad[][3] = { { 0x020000, 2, 1 }, { 0x020000, 1, 129 }, { 0x020001, 2, 4 }, { 0x020001, 4, 2 },
+	                      { 0x020002, 1, 2 },  { 0x020003, 2, 1 },   { 0x020004, 4, 2 }, { 0x02000A, 2, 4 },
+	                      { 0x020010, 1, 1 } };
+	for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+		assert(docmd(c, li, bad[i][0], true, bad[i][1], zeros, bad[i][2]) == 5);
+	assert(docmd(c, li, 0x020001, false, 2, "\x09\0", 2) == 5 && docmd(c, li, 0x020001, false, 2, "\0\0", 2) == 5);
+	assert(docmd(c, li, 0x02000A, true, 4, "\0\0\0\x1F", 4) == 5);
+	assert(a->ncmds == 0 && b->ncmds == 0);
+
+	/* bus status (B.5.6, table B.2), in the client's byte order (VXI-11 B.6.99) */
+	assert(bus_status(c, li, 1) == 1 && bus_status(c, li, 2) == 0 && bus_status(c, li, 3) == 0);
+	assert(bus_status(c, li, 4) == 1 && bus_status(c, li, 5) == 1);
+	assert(bus_status(c, li, 6) == 0 && bus_status(c, li, 7) == 0 && bus_status(c, li, 8) == 0);
+	a->srq = true;
+	spin(10);
+	assert(docmd(c, li, 0x020001, true, 2, "\0\2", 2) == 0 && s_dout_len == 2 && s_dout[0] == 0 && s_dout[1] == 1);
+	a->srq = false;
+
+	/* send command (B.5.5), then SEND DATA BYTES with END as asked (B.4.2) */
+	assert(gpib_cmds(c, li, "\x3F\x40\x25") == 0); /* UNL, MTA, LAD 5 */
+	assert(bus_status(c, li, 6) == 1 && bus_status(c, li, 7) == 0 && bus_status(c, li, 3) == 1);
+	assert(gpib_holds_bus(GPIB_OWNER_VXI));
+	assert(write_end(c, li, "A\n") == 0 && write_flags(c, li, "B", 0) == 0);
+	assert(dev_got(a, "A\nB") && a->in_eoi[1] && !a->in_eoi[2] && b->in_len == 0);
+
+	/* the addressing holds the bus against other front ends, like an open message */
+	gpib_job_t tw = { .op = GPIB_OP_WRITE, .addr = 6, .flags = GPIB_EOI | GPIB_END, .buf = (uint8_t *)(uintptr_t)"T\n",
+	                  .len = 2, .timeout_ms = 1000 };
+	assert(gpib_submit(&tw, GPIB_OWNER_TMC));
+	spin(20000);
+	assert(tw.status == GPIB_PENDING && b->in_len == 0);
+
+	/* RECEIVE RESPONSE MESSAGE from the talker the interface addressed (B.4.4) */
+	sim_answer(a, "42\n", true);
+	assert(gpib_cmds(c, li, "\x3F\x20\x45") == 0); /* UNL, MLA, TAD 5 */
+	assert(bus_status(c, li, 6) == 0 && bus_status(c, li, 7) == 1);
+	send_read(c, li, 100, 2000, -1);
+	assert(read_reply(c, data, &reason) == 0 && !strcmp(data, "42\n") && reason == 4);
+
+	/* trigger: GET to the instruments addressed (B.4.8); clear: DCL to all (B.4.6) */
+	assert(gpib_cmds(c, li, "\x5F\x3F\x25\x26") == 0);
+	assert(generic(c, TRIGGER, li, NULL) == 0 && a->get == 1 && b->get == 1);
+	assert(generic(c, CLEAR, li, NULL) == 0 && a->dcl == 1 && b->dcl == 1 && a->sdc == 0);
+
+	/* unaddressing ends the hold: the other front end goes on */
+	assert(gpib_holds_bus(GPIB_OWNER_VXI) && tw.status == GPIB_PENDING);
+	assert(gpib_cmds(c, li, "\x3F\x5F") == 0 && !gpib_holds_bus(GPIB_OWNER_VXI));
+	spin(20000);
+	assert(tw.status == GPIB_OK && dev_got(b, "T\n"));
+
+	/* other VXI-11 links aren't held off: they re-address the bus and end the hold (as on an E5810) */
+	assert(gpib_cmds(c, li, "\x3F\x40\x25") == 0 && gpib_holds_bus(GPIB_OWNER_VXI));
+	assert(gpib_submit(&tw, GPIB_OWNER_TMC));
+	assert(write_end(c2, lb, "X\n") == 0 && !gpib_holds_bus(GPIB_OWNER_VXI));
+	spin(20000);
+	assert(tw.status == GPIB_OK && dev_got(b, "T\nX\nT\n"));
+
+	/* a serial poll still runs, and ends the hold: it unaddresses */
+	assert(gpib_cmds(c, li, "\x3F\x40\x25") == 0 && gpib_holds_bus(GPIB_OWNER_VXI));
+	uint8_t sb = 0;
+	gpib_job_t sp = { .op = GPIB_OP_SPOLL, .addr = 6, .buf = &sb, .timeout_ms = 1000 };
+	assert(gpib_submit_priority(&sp));
+	spin(20000);
+	assert(sp.status == GPIB_OK && !gpib_holds_bus(GPIB_OWNER_VXI) && !a->listener);
+
+	/* a bus scan as python-vxi11's find_listeners does it: address, ATN false, an addressed listener holds NDAC */
+	for (uint8_t pad = 4; pad <= 7; pad++) {
+		char scan[] = { 0x3F, 0x5F, 0x40, (char)(0x20 | pad), 0 };
+		assert(gpib_cmds(c, li, scan) == 0 && docmd(c, li, 0x020002, true, 2, "\0\0", 2) == 0);
+		spin(10);
+		assert(bus_status(c, li, 3) == ((pad == 5) || (pad == 6)));
+	}
+	assert(gpib_cmds(c, li, "\x3F\x20\x45") == 0); /* a talker left addressed: another link still gets through */
+	uint16_t na = a->in_len;
+	assert(write_end(c2, link_ok(c2, "gpib0,5"), "Q\n") == 0 && (a->in_len == na + 2) && !gpib_holds_bus(GPIB_OWNER_VXI));
+
+	/* REN control (B.5.8): off for later calls too, until device_remote */
+	assert(docmd(c, li, 0x020003, true, 2, "\0\0", 2) == 0 && s_dout_len == 2 && bus_status(c, li, 1) == 0);
+	assert(write_end(c2, lb, "Y\n") == 0 && !gpib_ren_asserted());
+	assert(generic(c2, REMOTE, lb, NULL) == 0 && gpib_ren_asserted());
+
+	/* ATN control (B.5.7); IFC (B.5.11) ends the hold, no data_out; pass control: the adapter stays in charge */
+	assert(docmd(c, li, 0x020002, true, 2, "\0\1", 2) == 0 && s_dout_len == 2 && s_dout[1] == 1);
+	int ifc = a->ifc;
+	assert(gpib_cmds(c, li, "\x3F\x40\x25") == 0 && gpib_holds_bus(GPIB_OWNER_VXI));
+	assert(docmd(c, li, 0x020010, false, 7, "", 0) == 0 && s_dout_len == 0 && a->ifc == ifc + 1);
+	assert(!gpib_holds_bus(GPIB_OWNER_VXI) && bus_status(c, li, 6) == 0);
+	assert(docmd(c, li, 0x020004, true, 4, "\0\0\0\5", 4) == 17);
+
+	/* destroying the link mid-addressing unaddresses the bus before another front end's job runs */
+	assert(gpib_cmds(c, li, "\x3F\x20\x45") == 0 && gpib_holds_bus(GPIB_OWNER_VXI)); /* instrument 5 talks */
+	gpib_job_t clr = { .op = GPIB_OP_SDC, .addr = 6, .timeout_ms = 1000 };
+	assert(gpib_submit(&clr, GPIB_OWNER_TMC));
+	spin(1000);
+	assert(clr.status == GPIB_PENDING);
+	assert(simple(c, DESTROY_LINK, li) == 0);
+	spin(20000);
+	assert(clr.status == GPIB_OK && !a->talker && !gpib_holds_bus(GPIB_OWNER_VXI) && !gpib_holds_bus(GPIB_OWNER_TMC));
+
+	/* bus address (B.5.10): used in the addressing; a link to it is refused */
+	li = link_ok(c, "gpib0");
+	assert(docmd(c, li, 0x02000A, true, 4, "\0\0\0\x15", 4) == 0 && bus_status(c, li, 8) == 21);
+	assert(docmd(c, li, 0x02000A, false, 4, "\x15\0\0\0", 4) == 0 && bus_status(c, li, 8) == 21);
+	assert(create_link(c2, "gpib0,21", false, &err) == 0 && err == 21);
+	link_ok(c2, "gpib0,0"); /* 0 is free now */
+	a->ncmds = 0;
+	assert(write_end(c2, link_ok(c2, "gpib0,5"), "Z\n") == 0);
+	assert(a->ncmds >= 4 && a->cmds[0] == 0x5F && a->cmds[1] == 0x55); /* UNT, MTA 21 */
+
+	/* locks on interface links keep out other interface links only */
+	uint32_t li2 = link_ok(c2, "gpib0");
+	assert(lock(c, li, 0, 0) == 0 && lock(c2, li2, 0, 0) == 11 && lock(c2, lb, 0, 0) == 0);
+	vxi_close(c);
+	vxi_close(c2);
+}
+
 /* --- interrupt channel ------------------------------------------------------------------------------- */
 
 static uint32_t enable_srq(vxi_conn_t *c, uint32_t lid, bool on, const char *handle, uint32_t *stat)
@@ -1142,6 +1324,7 @@ int main(void)
 	test_bus_sharing();
 	test_hold();
 	test_conformance();
+	test_interface();
 	test_intr();
 	test_bad_input();
 	puts("vxi11: all tests passed");

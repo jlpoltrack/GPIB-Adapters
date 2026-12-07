@@ -92,8 +92,9 @@ static void put_hex(uint8_t v)
 /* e.g. "  12345 CDC write 5 6B ok "*IDN?\n"" */
 static void trace_job(const gpib_job_t *j)
 {
-	static const char *const op[] = { "write", "read", "spoll", "sdc", "get", "gtl", "llo", "unaddr", "lon", "ton", "remote" };
-	_Static_assert(sizeof(op) / sizeof(op[0]) == GPIB_OP_REMOTE + 1, "a name for every op");
+	static const char *const op[] = { "write", "read", "spoll", "sdc", "get", "gtl", "llo", "unaddr", "lon", "ton", "remote",
+	                                  "cmd", "dcl", "get listeners", "ifc", "atn" };
+	_Static_assert(sizeof(op) / sizeof(op[0]) == GPIB_OP_ATN + 1, "a name for every op");
 	static const char *const owner[] = {
 		[GPIB_OWNER_TMC] = "TMC", [GPIB_OWNER_CDC] = "CDC", [GPIB_OWNER_VXI] = "VXI", [GPIB_OWNER_RAW] = "RAW",
 		[GPIB_OWNER_PX_NET] = "PXN", [GPIB_OWNER_PRIO] = "PRI", [GPIB_OWNER_BUS] = "BUS",
@@ -123,7 +124,12 @@ static void trace_job(const gpib_job_t *j)
 	put_s(status[j->status]);
 	if (j->timed_out)
 		put_s(" (timeout)");
-	if (j->done && j->buf && (j->op != GPIB_OP_SPOLL)) {
+	if (j->op == GPIB_OP_COMMAND) {
+		for (uint16_t i = 0; (i < j->done) && (i < 40); i++) {
+			put_c(' ');
+			put_hex(j->buf[i]);
+		}
+	} else if (j->done && j->buf && (j->op != GPIB_OP_SPOLL)) {
 		put_s(" \"");
 		for (uint16_t i = 0; (i < j->done) && (i < 40); i++) {
 			uint8_t c = j->buf[i];

@@ -26,6 +26,12 @@ typedef enum {
 	GPIB_OP_LISTEN_ONLY, /* READ without addressing: capture an instrument in talk-only mode (plotter output) */
 	GPIB_OP_TALK_ONLY,   /* WRITE without addressing: to listen-only devices (printers, plotters) */
 	GPIB_OP_REMOTE,    /* listen-address the instrument with REN true (IEEE 488.2 SET RWLS) */
+	/* for VXI-11 interface links; addressing left by COMMAND holds the bus like an open message */
+	GPIB_OP_COMMAND,   /* len bytes from buf sent with ATN (IEEE 488.2 SEND COMMAND) */
+	GPIB_OP_DCL,       /* device clear, all instruments */
+	GPIB_OP_GET_LISTENERS, /* group execute trigger to the instruments already addressed to listen */
+	GPIB_OP_IFC,       /* interface clear */
+	GPIB_OP_ATN,       /* ATN true (len 1) or false (len 0) */
 } gpib_op_t;
 
 /* job flags */
@@ -78,6 +84,12 @@ bool gpib_connected(void);
 bool gpib_unplugged(void); /* main loop: not connected on every call for UNPLUG_MS (5 ms) */
 bool gpib_srq(void);
 bool gpib_holds_bus(uint8_t owner);              /* that owner left an instrument addressed */
+void gpib_set_address(uint8_t addr);              /* the controller's own primary address 0-30 (0 after reset) */
+uint8_t gpib_address(void);
+bool gpib_talker(void);                           /* the controller is addressed to talk (by the commands sent) */
+bool gpib_listener(void);                         /* ... to listen */
+bool gpib_ndac(void);                             /* the NDAC line is low */
+bool gpib_ren_asserted(void);
 uint8_t gpib_find_device(void);                   /* blocking scan; GPIB_NO_ADDR if nothing answers */
 int gpib_scan(uint8_t *found, uint8_t max);       /* blocking (~0.1 s): primary addresses 1..30 that listen; -1 if busy */
 const gpib_error_t *gpib_last_error(void);

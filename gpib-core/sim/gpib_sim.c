@@ -91,6 +91,9 @@ static void command(sim_dev_t *d, uint8_t b)
 	} else if ((b == 0x04) && d->listener) {
 		d->sdc++;
 		d->out_len = d->out_pos = 0;
+	} else if (b == 0x14) {
+		d->dcl++;
+		d->out_len = d->out_pos = 0;
 	} else if ((b == 0x08) && d->listener) {
 		d->get++;
 	} else if ((b == 0x01) && d->listener) {

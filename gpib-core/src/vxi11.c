@@ -54,6 +54,16 @@ enum {
 	ERR_IO_TIMEOUT = 15, ERR_IO = 17, ERR_ADDRESS = 21, ERR_ABORT = 23, ERR_CHANNEL_EXISTS = 29,
 };
 
+/* device_docmd on an interface link (VXI-11.2 table B.1) */
+#define CMD_SEND         0x020000u
+#define CMD_STATUS       0x020001u
+#define CMD_ATN          0x020002u
+#define CMD_REN          0x020003u
+#define CMD_PASS         0x020004u
+#define CMD_ADDR         0x02000Au
+#define CMD_IFC          0x020010u
+#define CMD_SEND_MAX     128u
+
 #define FLAG_WAITLOCK    0x01u
 #define FLAG_END         0x08u
 #define FLAG_TERMCHRSET  0x80u
@@ -76,6 +86,7 @@ enum {
 
 typedef struct {
 	bool        used, locked;
+	bool        intf;               /* a link to the interface (VXI-11.2 B.1.3); addr is then GPIB_NO_ADDR */
 	bool        srq_on;             /* device_enable_srq; kept with or without an interrupt channel (Obs B.6.21) */
 	uint8_t     addr;
 	uint8_t     handle_len;
@@ -118,6 +129,8 @@ struct vxi_conn {
 	const uint8_t *wdata;
 	uint32_t wlen, rsize;
 	uint8_t  term, stb;
+	uint32_t cmd, dsize, dval; /* device_docmd: cmd, datasize, data_in's value (2 or 4 bytes) */
+	bool     norder;      /* device_docmd: network_order, the byte order of data_in and data_out */
 	gpib_job_t job;   /* the link's bus jobs; destroy_link ends a message left open through it */
 	gpib_job_t spoll; /* serial polls: a priority job, so it must not take over job's owner */
 };
@@ -135,6 +148,7 @@ static link_t     *s_holder;      /* link that left its instrument addressed (a 
 static uint8_t     s_rr;
 static bool        s_hold;        /* vxi_hold_bus(): the board's instrument search still has the bus */
 static bool        s_srq;         /* the SRQ line at the last vxi_task() */
+static bool        s_ren;         /* REN for our jobs: docmd REN control turns it off, device_remote on */
 static uint32_t    s_intr_xid;
 
 /* for trace notes: "#2" is s_conns[2] */
@@ -238,8 +252,15 @@ static void reply_result(vxi_conn_t *c, uint32_t err, uint32_t n, uint32_t reaso
 	case DEVICE_READSTB:
 		xdr_put_u32(&o, c->stb);
 		break;
-	case DEVICE_DOCMD:
-		xdr_put_u32(&o, 0); /* empty data_out */
+	case DEVICE_DOCMD: /* data_out: bus status's answer (in dval), data_in again, or none (VXI-11.2 B.5.5-B.5.11) */
+		if (err || (c->cmd == CMD_IFC)) {
+			xdr_put_u32(&o, 0);
+		} else if (c->cmd == CMD_STATUS) {
+			uint8_t v[2] = { (uint8_t)(c->norder ? 0 : c->dval), (uint8_t)(c->norder ? c->dval : 0) };
+			xdr_put_opaque(&o, v, 2);
+		} else {
+			xdr_put_opaque(&o, c->wdata, c->wlen);
+		}
 		break;
 	default:
 		break;
@@ -311,8 +332,9 @@ static bool interface_name(const char *b, uint32_t n)
 }
 
 /* "inst0" is the instrument auto-ID found; "<interface>,PAD[,SAD]" any address, SAD 0-6 or 96-102, where the
- * interface is gpib0, gpib, hpibN, inst0 or the name set by 'net vxi'.
- * Returns ERR_NONE, ERR_ADDRESS (no such GPIB address) or ERR_NOT_ACCESSIBLE. */
+ * interface is gpib0, gpib, hpibN, inst0 or the name set by 'net vxi'; the interface name alone (not inst0) is a
+ * link to the interface: *addr GPIB_NO_ADDR. Returns ERR_NONE, ERR_ADDRESS (no such GPIB address) or
+ * ERR_NOT_ACCESSIBLE. */
 static uint32_t parse_device(const uint8_t *s, uint32_t n, uint8_t *addr)
 {
 	char b[DEVICE_NAME_MAX + 1];
@@ -333,6 +355,10 @@ static uint32_t parse_device(const uint8_t *s, uint32_t n, uint8_t *addr)
 		i++;
 	if (!interface_name(b, i))
 		return ERR_NOT_ACCESSIBLE;
+	if (i == n) { /* VXI-11.2 B.1.3 */
+		*addr = GPIB_NO_ADDR;
+		return ERR_NONE;
+	}
 	while ((i < n) && (b[i] == ',') && (nv < 2)) {
 		bool digits = false;
 		for (i++; (i < n) && (b[i] >= '0') && (b[i] <= '9') && (v[nv] < 1000u); i++, digits = true)
@@ -351,7 +377,7 @@ static uint32_t parse_device(const uint8_t *s, uint32_t n, uint8_t *addr)
 		if (v[1] > 6u) /* a real address, but gpib-core's address byte holds only 0-6 */
 			return ERR_NOT_ACCESSIBLE;
 	}
-	if ((v[0] == 0u) || (v[0] > 30u)) /* 0 is the adapter's own address */
+	if ((v[0] == gpib_address()) || (v[0] > 30u)) /* the adapter's own address: 0 unless docmd set another */
 		return ERR_ADDRESS;
 	if (nv == 2)
 		v[0] |= (v[1] + 1u) << 5;
@@ -397,9 +423,13 @@ static void create_link(vxi_conn_t *c, xdr_in_t *in)
 		return;
 	}
 
-	*l = (link_t){ .used = true, .addr = addr, .id = new_lid(), .conn = c };
-	trace_note("VXI #%u link %lu \"%.*s\" (GPIB %u)", num(c), (unsigned long)l->id, (int)((n < 40) ? n : 40),
-	           (const char *)name, addr & 0x1Fu);
+	*l = (link_t){ .used = true, .intf = addr == GPIB_NO_ADDR, .addr = addr, .id = new_lid(), .conn = c };
+	if (l->intf)
+		trace_note("VXI #%u link %lu \"%.*s\" (interface)", num(c), (unsigned long)l->id, (int)((n < 40) ? n : 40),
+		           (const char *)name);
+	else
+		trace_note("VXI #%u link %lu \"%.*s\" (GPIB %u)", num(c), (unsigned long)l->id, (int)((n < 40) ? n : 40),
+		           (const char *)name, addr & 0x1Fu);
 	c->link = l;
 	if (!lock) {
 		reply_result(c, ERR_NONE, l->id, 0);
@@ -419,12 +449,61 @@ static void create_link(vxi_conn_t *c, xdr_in_t *in)
 	start_call(c);
 }
 
+/* data_in's length and datasize as table B.1 has them (X: any) */
+static bool docmd_sizes(const vxi_conn_t *c, uint32_t len, uint32_t size)
+{
+	return (c->wlen == len) && ((size == 0) || (c->dsize == size));
+}
+
+/* calls this kind of link doesn't take, and docmd arguments that don't fit: no action, error at once
+ * (VXI-11.2 B.4.10, B.4.12, B.4.17, B.5.1-B.5.3, B.5.10) */
+static uint32_t refused(const vxi_conn_t *c, const link_t *l)
+{
+	if (c->proc != DEVICE_DOCMD)
+		return (l->intf && ((c->proc == DEVICE_READSTB) || (c->proc == DEVICE_REMOTE) || (c->proc == DEVICE_LOCAL)))
+		           ? ERR_NOT_SUPPORTED : ERR_NONE;
+	if (!l->intf)
+		return ERR_NOT_SUPPORTED;
+	bool ok;
+	switch (c->cmd) {
+	case CMD_SEND:
+		ok = (c->wlen <= CMD_SEND_MAX) && (c->dsize == 1);
+		break;
+	case CMD_STATUS: /* table B.2: 1-8 */
+		ok = docmd_sizes(c, 2, 2) && (c->dval >= 1) && (c->dval <= 8);
+		break;
+	case CMD_ATN:
+	case CMD_REN:
+		ok = docmd_sizes(c, 2, 2);
+		break;
+	case CMD_PASS:
+		ok = docmd_sizes(c, 4, 4);
+		break;
+	case CMD_ADDR:
+		ok = docmd_sizes(c, 4, 4) && (c->dval <= 30);
+		break;
+	case CMD_IFC:
+		ok = docmd_sizes(c, 0, 0);
+		break;
+	default:
+		return ERR_NOT_SUPPORTED;
+	}
+	return ok ? ERR_NONE : ERR_PARAMETER;
+}
+
 /* a call on a link: checks the lock, then runs (or waits for the bus) */
 static void link_call(vxi_conn_t *c, uint32_t lid, uint32_t flags, uint32_t lock_timeout, uint32_t io_timeout)
 {
 	link_t *l = find_link(lid);
 	if (!l || (l->conn != c)) {
 		reply_result(c, ERR_INVALID_LINK, 0, 0);
+		return;
+	}
+	uint32_t err = refused(c, l);
+	if (err) {
+		trace_note("VXI #%u link %lu: %s refused, error %lu", num(c), (unsigned long)l->id, proc_name(c->proc),
+		           (unsigned long)err);
+		reply_result(c, err, 0, 0);
 		return;
 	}
 	c->link = l;
@@ -447,6 +526,41 @@ static void link_call(vxi_conn_t *c, uint32_t lid, uint32_t flags, uint32_t lock
 		return;
 	}
 	start_call(c);
+}
+
+/* docmds that don't use the bus answer at once; send command, ATN and IFC wait for it (VXI-11.2 B.5.5-B.5.11) */
+static void start_docmd(vxi_conn_t *c)
+{
+	uint32_t v = c->dval;
+	switch (c->cmd) {
+	case CMD_STATUS: /* table B.2; the adapter is always system controller and controller in charge */
+		c->dval = (v == 1) ? gpib_ren_asserted() : (v == 2) ? gpib_srq() : (v == 3) ? gpib_ndac() :
+		          (v == 6) ? gpib_talker() : (v == 7) ? gpib_listener() : (v == 8) ? gpib_address() : 1u;
+		reply_result(c, ERR_NONE, 0, 0);
+		break;
+	case CMD_REN:
+		s_ren = v != 0;
+		gpib_ren(s_ren);
+		reply_result(c, ERR_NONE, 0, 0);
+		break;
+	case CMD_ADDR:
+		gpib_set_address((uint8_t)v);
+		reply_result(c, ERR_NONE, 0, 0);
+		break;
+	case CMD_PASS: /* the firmware has no way to take control back: refused without bus action */
+		trace_note("VXI #%u pass control: not possible, error 17", num(c));
+		reply_result(c, ERR_IO, 0, 0);
+		break;
+	case CMD_SEND:
+		if (!c->wlen) {
+			reply_result(c, ERR_NONE, 0, 0);
+			break;
+		}
+		/* fall through */
+	default:
+		c->stage = ST_WAIT_BUS;
+		break;
+	}
 }
 
 /* the lock is free: io_timeout counts from here (VXI-11 Obs. B.4.5) */
@@ -476,6 +590,9 @@ static void start_call(vxi_conn_t *c)
 			reply_result(c, ERR_NONE, 0, 0);
 		else
 			c->stage = ST_WAIT_BUS;
+		break;
+	case DEVICE_DOCMD:
+		start_docmd(c);
 		break;
 	default:
 		c->stage = ST_WAIT_BUS;
@@ -659,14 +776,19 @@ static void core_call(vxi_conn_t *c, xdr_in_t *in)
 	case DEVICE_ENABLE_SRQ:
 		enable_srq(c, in);
 		return;
-	case DEVICE_DOCMD: {
-		link_t *l = find_link(xdr_u32(in));
-		if (in->err)
-			reply_status(c, GARBAGE_ARGS);
-		else
-			reply_result(c, (!l || (l->conn != c)) ? ERR_INVALID_LINK : ERR_NOT_SUPPORTED, 0, 0);
-		return;
-	}
+	case DEVICE_DOCMD:
+		lid = xdr_u32(in);
+		flags = xdr_u32(in);
+		io_tmo = xdr_u32(in);
+		lock_tmo = xdr_u32(in);
+		c->cmd = xdr_u32(in);
+		c->norder = xdr_u32(in) != 0;
+		c->dsize = xdr_u32(in);
+		c->wdata = xdr_opaque(in, &c->wlen, RX_MAX);
+		c->dval = 0; /* in the client's byte order (VXI-11 B.6.99, B.6.100) */
+		for (uint32_t k = 0; !in->err && (c->wlen <= 4) && (k < c->wlen); k++)
+			c->dval = (c->dval << 8) | c->wdata[c->norder ? k : (c->wlen - 1u - k)];
+		break;
 	case CREATE_INTR_CHAN:
 		create_intr_chan(c, in);
 		return;
@@ -871,15 +993,16 @@ static bool start_job(vxi_conn_t *c)
 	*j = (gpib_job_t){ .addr = c->link->addr, .timeout_ms = left };
 	if (!c->io_forever && !j->timeout_ms)
 		j->timeout_ms = 1;
+	bool intf = c->link->intf; /* interface links: no addressing (VXI-11.2 B.4.2, B.4.4, B.4.6, B.4.8) */
 	switch (c->proc) {
-	case DEVICE_WRITE:
-		j->op = GPIB_OP_WRITE;
+	case DEVICE_WRITE: /* interface: SEND DATA BYTES */
+		j->op = intf ? GPIB_OP_TALK_ONLY : GPIB_OP_WRITE;
 		j->buf = (uint8_t *)(uintptr_t)c->wdata;
 		j->len = (uint16_t)c->wlen;
-		j->flags = (c->flags & FLAG_END) ? (GPIB_EOI | GPIB_END) : 0;
+		j->flags = !(c->flags & FLAG_END) ? 0 : intf ? GPIB_EOI : (GPIB_EOI | GPIB_END);
 		break;
-	case DEVICE_READ:
-		j->op = GPIB_OP_READ;
+	case DEVICE_READ: /* interface: RECEIVE RESPONSE MESSAGE */
+		j->op = intf ? GPIB_OP_LISTEN_ONLY : GPIB_OP_READ;
 		j->buf = &c->tx[READ_DATA_OFS];
 		j->len = (uint16_t)((c->rsize < VXI_MAX_DATA) ? c->rsize : VXI_MAX_DATA);
 		j->flags = (c->flags & FLAG_TERMCHRSET) ? GPIB_TERM : 0;
@@ -889,20 +1012,26 @@ static bool start_job(vxi_conn_t *c)
 		j->op = GPIB_OP_SPOLL;
 		j->buf = &c->stb;
 		break;
-	case DEVICE_TRIGGER:
-		j->op = GPIB_OP_GET;
+	case DEVICE_TRIGGER: /* interface: to the instruments already addressed */
+		j->op = intf ? GPIB_OP_GET_LISTENERS : GPIB_OP_GET;
 		break;
-	case DEVICE_CLEAR:
-		j->op = GPIB_OP_SDC;
+	case DEVICE_CLEAR: /* interface: all instruments */
+		j->op = intf ? GPIB_OP_DCL : GPIB_OP_SDC;
 		break;
 	case DEVICE_REMOTE: /* VXI-11.2 B.4.9: SET RWLS */
 		j->op = GPIB_OP_REMOTE;
+		s_ren = true;
 		break;
-	default: /* DEVICE_LOCAL */
+	case DEVICE_LOCAL:
 		j->op = GPIB_OP_GTL;
 		break;
+	default: /* DEVICE_DOCMD: send command, ATN, IFC */
+		j->op = (c->cmd == CMD_SEND) ? GPIB_OP_COMMAND : (c->cmd == CMD_ATN) ? GPIB_OP_ATN : GPIB_OP_IFC;
+		j->buf = (uint8_t *)(uintptr_t)c->wdata;
+		j->len = (uint16_t)((c->cmd == CMD_SEND) ? c->wlen : (c->cmd == CMD_ATN) ? (c->dval != 0) : 0);
+		break;
 	}
-	gpib_ren(true);
+	gpib_ren(s_ren);
 	if (c->proc == DEVICE_READSTB)
 		return gpib_submit_priority(j);
 	if (!gpib_submit(j, GPIB_OWNER_VXI))
@@ -941,14 +1070,15 @@ static void job_done(vxi_conn_t *c)
 	reply_result(c, err, j->done, reason);
 }
 
-/* the next connection waiting for the bus, round robin; a holder's own link goes first */
+/* the next connection waiting for the bus, round robin; a holder's own link goes first. An interface link's
+ * addressing holds off the other front ends only: other links re-address the bus, as on an E5810 */
 static void grant_bus(void)
 {
 	if (s_bus || s_hold)
 		return;
 	for (unsigned k = 0; k < VXI_MAX_CONNS; k++) {
 		vxi_conn_t *c = &s_conns[(s_rr + k) % VXI_MAX_CONNS];
-		if (c->used && (c->stage == ST_WAIT_BUS) && (!s_holder || (s_holder == c->link))) {
+		if (c->used && (c->stage == ST_WAIT_BUS) && (!s_holder || (s_holder == c->link) || s_holder->intf)) {
 			if (start_job(c)) {
 				c->stage = ST_JOB;
 				s_rr = (uint8_t)((s_rr + k + 1) % VXI_MAX_CONNS);
@@ -974,6 +1104,7 @@ void vxi_init(void)
 	s_holder = NULL;
 	s_hold = false;
 	s_srq = false;
+	s_ren = true;
 }
 
 void vxi_hold_bus(bool hold)

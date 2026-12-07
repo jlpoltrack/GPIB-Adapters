@@ -28,7 +28,7 @@ typedef struct sim_dev {
 	/* every command byte seen, and counters */
 	uint8_t  cmds[256];
 	uint16_t ncmds;
-	int      sdc, get, gtl, llo, ifc;
+	int      sdc, dcl, get, gtl, llo, ifc;
 	/* state */
 	bool listener, talker, spe, lpas, tpas, status_sent, ifc_low;
 	enum { AH_READY, AH_ACCEPTED } ah;
