@@ -68,6 +68,8 @@ Released as v0.4.0 (2026-12-07). Kept as the checklist for the next release.
   address) and the nits; what stays open, and why, is in the same file.
 - Bump the version on all three boards together (`APP_FW_VERSION`, `APP_USB_BCD`; AGENTS.md learnings).
 - Before tagging, compare the dapboot copy embedded in the new release app with the last release's
-  (`tools/dapboot_embedded.py`, AGENTS.md rules).
-- Squash the commits since v0.3.0 into one `GPIB-Adapters vX.Y.Z` commit (AGENTS.md rules), then push the `v*` tag;
+  (`tools/dapboot_embedded.py`, AGENTS.md rules). The next release differs on purpose: dapboot gained the DFU
+  double blink after v0.4.0 (`src/dapboot_led.h`), so every STM32 board rewrites its bootloader once on that update.
+  Two boards (UIDs 2027…, 2558…) already run a local build with it (2026-12-07).
+- Squash the commits since the last tag into one `GPIB-Adapters vX.Y.Z` commit (AGENTS.md rules), then push the `v*` tag;
   CI builds the three firmwares and publishes the GitHub Release.

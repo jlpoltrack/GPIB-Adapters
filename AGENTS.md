@@ -136,3 +136,10 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
 - **USBGPIB-STM32: change dapboot (its source or `BOOT_DEFS`) only when needed.** Reason: any change to `dapboot.bin`
   makes every board rewrite its bootloader pages on the next app update, and a power loss then needs SWD
   (`docs/firmware.md`).
+- **USBGPIB-STM32: change dapboot through headers forced into its build (`src/dapboot_clock.h`, `src/dapboot_led.h`
+  via `BOOT_DEFS -include`), never by editing the submodule.** Reason: the submodule stays upstream's public commit,
+  so clones and CI need no fork; a macro can wrap an upstream call (the LED blink wraps `usbd_poll()`), but the
+  header reaches every dapboot file, so wrap only calls with one call site (2026-12-07).
+- **Flash checks without an instrument (all boards stay off USB without one): the bootloader's own verify plus "not
+  back in DFU within N s"** (`LANGPIB-WCH/Firmware/tools/usb_update.py`, `USBGPIB-STM32/tools/usb_update.py`).
+  Reason: owner wants no-instrument validation; the app's USB never appears, so `++ver` can't be read (2026-12-07).

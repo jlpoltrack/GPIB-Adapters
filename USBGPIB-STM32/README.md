@@ -31,7 +31,7 @@ The firmware uses the pid.codes test ID 1209:0001, which must be replaced before
 | J4 | 1×4 header, SWD | V1.1: 1 GND, 2 SWCLK, 3 SWDIO, 4 NRST. V1.0: 1 SWDIO, 2 SWCLK, 3 GND. No power; DNP |
 
 SW1 is the DFU button (PA1 to GND): it only counts when held while plugging in; a press while running does nothing.
-D2 is the status LED (PC13).
+D2 is the status LED (PC13); in dapboot (DFU) it double-blinks once a second.
 
 ## GPIB pin map
 
@@ -114,6 +114,7 @@ Tool setup: `python3 -m venv .venv`, `.venv/bin/pip install -r tools/requirement
 | Tool | What |
 |---|---|
 | `flash_board.py` | first flash of a new board, read back and checked |
+| `usb_update.py` | USB update of a board in dapboot (or running with an instrument), checked without an instrument: dapboot's per-block read-back, then the app must start |
 | `gpib_shorts.py` | solder-bridge test of the GPIB lines over SWD |
 | `bringup.py`, `swd_rescue.py` | SWD tests on the bring-up image (`make -C Firmware flash-bringup`); recovering a board with no NRST wired |
 | `usb_bench.py` | USB checks on the no-instrument image (`make -C Firmware BENCH=1 flash`) |

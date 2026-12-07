@@ -349,6 +349,11 @@ socket://127.0.0.1:3333 --no-boot-check`); the UART check waits for a board. On 
 129 KB programmed and verified in 5.9 s (21 KB/s). Needs the probe firmware from Reference-WCH 2026-11-21 or later:
 older ones left the flash half unlocked after the mass erase, and the next sector erase hung.
 
+Boards already flashed update over USB with `Firmware/tools/usb_update.py [FILE.dfu]` (a release `.dfu` or
+`build/langpib.dfu`), about 25 s a board, no instrument needed: the board sits in DFU (SW1 at plug-in) or runs the app.
+Pass = the bootloader's OK at manifestation (it checks the CRC over the image in flash before writing the header) and
+no return to DFU in the next 15 s. It adds a row to `docs/production-log.csv` (UID, app version, image CRC).
+
 ## Phases
 
 | # | Phase | Needs | Status |

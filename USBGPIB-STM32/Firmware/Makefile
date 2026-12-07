@@ -91,12 +91,13 @@ $(BUILD)/%.hex: $(BUILD)/%.elf
 # Generic F103 target with this board's LED (PC13, sinks) and DFU button (PA1 to GND, internal pull-up).
 # DEFS goes in via the environment: dapboot appends its own (-DSTM32F1) with +=, a command-line DEFS would replace them.
 # src/dapboot_clock.h swaps dapboot's hard-coded 8 MHz clock call for this board's HSE_MHZ.
+# src/dapboot_led.h double-blinks the LED while in DFU (it wraps the DFU loop's usbd_poll()).
 # dapboot doesn't track DEFS: make -C $(DAPBOOT) clean after changing HSE_MHZ.
 BOOT_DEFS := -DHAVE_LED=1 -DLED_GPIO_PORT=GPIOC -DLED_GPIO_PIN=GPIO13 -DLED_OPEN_DRAIN=1 -DUSES_GPIOC=1 \
              -DHAVE_BUTTON=1 -DBUTTON_GPIO_PORT=GPIOA -DBUTTON_GPIO_PIN=GPIO1 -DBUTTON_ACTIVE_HIGH=0 -DBUTTON_USES_PULL=1 \
-             -DDAPBOOT_HSE_CONFIG=RCC_CLOCK_HSE$(HSE_MHZ)_72MHZ -include $(abspath src/dapboot_clock.h)
+             -DDAPBOOT_HSE_CONFIG=RCC_CLOCK_HSE$(HSE_MHZ)_72MHZ -include $(abspath src/dapboot_clock.h) -include $(abspath src/dapboot_led.h)
 # The app embeds dapboot.bin (src/dapboot_image.c), so it is built first and the app relinks when it changes
-$(DAPBOOT_BIN): $(wildcard $(DAPBOOT)/*.c $(DAPBOOT)/*.h $(DAPBOOT)/stm32f103/*.c $(DAPBOOT)/stm32f103/*/*.h) src/dapboot_clock.h
+$(DAPBOOT_BIN): $(wildcard $(DAPBOOT)/*.c $(DAPBOOT)/*.h $(DAPBOOT)/stm32f103/*.c $(DAPBOOT)/stm32f103/*/*.h) src/dapboot_clock.h src/dapboot_led.h
 	DEFS='$(BOOT_DEFS)' $(MAKE) -C $(DAPBOOT) TARGET=STM32F103
 
 bootloader: $(DAPBOOT_BIN)
