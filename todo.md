@@ -31,6 +31,11 @@ copies in `gpib-core/docs/specs/`, see AGENTS.md) and update that checklist with
 - Start-up ID `off`, then a reset: the ID is built from the address (`GPIB_05_<UID>`), the search takes 117 ms, and
   `inst0` and `lan5,5` still work.
 
+- Interface links (293a927, flashed by `netdfu`): `vxi11_check.py --board` all passed, its interface section
+  included (bus scan through `gpib0` found GPIB 5 in 0.3 s, a query through the interface, a device link after the
+  scan, IFC). A scan's leftover addressing kept a Prologix query (TCP 1234) waiting; closing the interface link
+  released it at once.
+
 ### Still to run
 
 - Right after a reset the adapter answers on its old link-local address for a few seconds, then drops off (Python:
@@ -38,11 +43,10 @@ copies in `gpib-core/docs/specs/`, see AGENTS.md) and update that checklist with
   up and AutoIP claims the address again. This probably also explains the one query that failed in the Mac's TCP
   connect (errno 60 after 75 s) right after a power cycle. Find out what lwIP's DHCP/AutoIP does with the address
   in that window (net.c), and whether a remembered AutoIP address can be kept up throughout.
-- Interface links on board 1: flash the new firmware, rerun `vxi11_check.py --board` (its last section scans the bus
-  through `gpib0` with docmd and queries the 66332A through the interface). Then Keysight Connection Expert's
-  "remote GPIB interface" (Windows): add the adapter, scan, query the 66332A; and a group trigger (send command
-  UNL + listen addresses, then device_trigger on `gpib0`). Watch whether Connection Expert leaves instruments
-  addressed while idle: that keeps USBTMC and Prologix off the bus until it unaddresses or closes the link.
+- Interface links with a vendor driver: Keysight Connection Expert's "remote GPIB interface" (Windows): add the
+  adapter, scan, query the 66332A; and a group trigger (send command UNL + listen addresses, then device_trigger on
+  `gpib0`). Watch whether Connection Expert leaves instruments addressed while idle: that keeps USBTMC and Prologix
+  off the bus until it unaddresses or closes the link.
 - `vxi11_check.py --board` with the HP 3456A (`--expect '^[+-][0-9.]+E[+-][0-9]'`, `--srq-cmd SM004`), a non-488.2
   instrument.
 - Clear and trigger on an instrument that shows them.
