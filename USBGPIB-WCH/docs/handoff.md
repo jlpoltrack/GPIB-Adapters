@@ -42,7 +42,8 @@ spot and bottom edge, 28 mm tall instead of 35. It needs its own case (top and b
   (J2 sits 1.5 mm above the line so the pad's teardrop has its straight run, rule 7b).
 - +5V from D1 up and west along the top edge on F.Cu (over J2), down to C2 / C1 / VDD. J2 pin 1 leaves south-east,
   then east into R3 (its teardrop run is 0.77 mm: accepted, owner's layout); R3's other pad goes straight north into
-  D1. PC3 (LED) runs north above the north GPIB lanes, west under J4, one 45 down between grid vias to D2. U1's EP grounds through five vias on the ViaCross footprint's paste-free cross.
+  D1. PC3 (LED) runs as one more lane outside DIO1 (owner): west 0.4 above it, down its 45, then west on
+  D2's line into the anode. U1's EP grounds through five vias on the ViaCross footprint's paste-free cross.
 - SDI (SWIO / SWCLK) leaves U1's east side through vias and runs on B.Cu east, north across the USB pair once, west
   along the top edge into J4 from below: B.Cu stays solid between U1's EP vias and the decaps. J2 is through-hole,
   so it sits east of these B.Cu lanes.
