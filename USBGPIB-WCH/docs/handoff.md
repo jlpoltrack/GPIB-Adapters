@@ -57,9 +57,9 @@ header), J3 (GPIB plug) and J4 (debug header) DNP, hand-soldered.
 boards $24.79, 10 boards $28.54. In JLC's preview the owner turned two parts 180°:
 - U1: the toolkit's `^QFN-` +90 gave 0°, JLC needed 180°. U1 now carries `FT Rotation Offset = 180`, so the files
   committed after the order give 180° (only that line differs from what was ordered).
-- D2 (C2297): turned to match the silk. Tools-KiCad's JLC gotchas say JLC's model of this LED is reversed (LANGPIB-WCH
-  went through as submitted and lit), so **expect D2 dark on these boards: check it on arrival, turn it round by
-  hand.** The files keep D2's offset; next order, leave D2 as submitted.
+- D2 (C2297): turned to match the silk (JLC places LEDs by the silk + mark anyway: owner). The silk is right (+ on the
+  anode, `/LED`); LANGPIB-WCH's went through as submitted and lit, so check D2 lights on arrival. The files keep D2's
+  offset.
 
 **Next:** order when the owner calls it (enclosure done: Tools-CAD `projects/USBGPIB-WCH/`).
 Firmware: bring-up on the first board (`docs/firmware.md` checklist). Note for the circuit: the X035 GPIO has no

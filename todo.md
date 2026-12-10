@@ -59,8 +59,8 @@ copies in `gpib-core/docs/specs/`, see AGENTS.md) and update that checklist with
 - SRQ events with a VISA that uses the interrupt channel (NI or Keysight VISA on Windows: `viEnableEvent` with
   `VI_EVENT_SERVICE_REQ`).
 - USBGPIB-WCH V1.1 (ordered at JLC 2026-12-10): first bring-up (`USBGPIB-WCH/docs/firmware.md`). D2 was turned to
-  the silk in JLC's preview, so it is probably reversed: drive PC3 over SDI; if dark, turn D2 round and record the
-  result in Tools-KiCad's `docs/gotchas/jlc.md` (C2297).
+  the silk in JLC's preview: drive PC3 over SDI to check it lights, and record the result in Tools-KiCad's
+  `docs/gotchas/jlc.md` (C2297).
 
 ## 2. Release
 
