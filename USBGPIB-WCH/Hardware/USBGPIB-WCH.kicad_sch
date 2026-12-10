@@ -6982,7 +6982,7 @@
 				)
 			)
 		)
-		(property "Value" "ISP"
+		(property "Value" "BOOT"
 			(at 193.04 139.7 0)
 			(show_name no)
 			(do_not_autoplace no)
