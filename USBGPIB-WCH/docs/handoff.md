@@ -28,9 +28,10 @@ spot and bottom edge, 28 mm tall instead of 35. It needs its own case (top and b
 - J1 body centred between the top edge and J3's body: y 81.3.
 - U1 turned 270° and centred on x (164.8, 0.14 mm east of centre so DAV drops straight into J3.6): USB pins face J1,
   DIO on the west / north sides, controls south to J3's middle.
-- Top strip, west to east: J4 (pin 1 east), C1 / C2 over VDD (pin 2), J2 ("ISP" on the silk, west of it;
-  where the ESD array was), R3, D1 (fed from J1's upper VBUS pins): J2, R3 and D1 on one row, y 77.8 (owner), J2 as
-  far west as the SDI lanes on B.Cu allow. R5 on ATN's drop into J3.11.
+- Top strip, west to east: J4 (pin 1 east), C1 / C2 over VDD (pin 2), J2 (the boot jumper, "BOOT" on the silk
+  above it, clear of copper: owner), R3, D1: J2, R3 and D1 on one row on J1's upper VBUS pins, y 78.9 (owner), so
+  VBUS runs straight into D1's anode (0.13 mm over R2's pads; board clearance 0.1). R5 on ATN's drop into J3.11, its
+  GND via east of it.
 - R4 + D2 under J4's west "G", midway between J4 and J3, inside one cell of the 3 mm GND via grid (owner: no grid via
   lost); the case's light tube follows D2.
 
@@ -38,20 +39,21 @@ spot and bottom edge, 28 mm tall instead of 35. It needs its own case (top and b
 - All 16 GPIB lines on F.Cu: DIO in J3's lane order on PA0-PA7 (firmware tables as LANGPIB-WCH's `gpib_pins.h`); the
   five front-row lanes drop to B.Cu just above J3 and pass between the back-row pads (0.13 mm to the pads, as
   USBGPIB-STM32: check for shorts after hand-soldering J3).
-- USB D+ / D- on F.Cu, no vias, straight to J1 on the block's lines; J2's D+ pin tees off D+ with a 2.75 mm stub.
-- +5V from D1 up and west along the top edge on F.Cu (over J2), down to C2 / C1 / VDD. J2 pin 1 runs straight east
+- USB D+ / D- on F.Cu, no vias, straight to J1 on the block's lines; J2's D+ pin tees off D+ in one 45 (1.65 mm
+  drop; a square stub would be too short for the teardrop).
+- +5V from D1 up and west on F.Cu just over J2's pads, down to C2 / C1 / VDD. J2 pin 1 runs straight east
   into R3, R3 straight east into D1's cathode. PC3 (LED) runs as one more lane outside DIO1 (owner): west 0.4 above it, down its 45, then west on
   D2's line into the anode. U1's EP grounds through five vias on the ViaCross footprint's paste-free cross.
-- SDI (SWIO / SWCLK) leaves U1's east side through vias and runs on B.Cu east, north across the USB pair once, west
-  along the top edge into J4 from below: B.Cu stays solid between U1's EP vias and the decaps. J2 is through-hole,
-  so it sits east of these B.Cu lanes.
+- SDI (SWIO / SWCLK) leaves U1's east side through vias and runs on B.Cu east between grid via rows, north past J2's
+  east side across the USB pair once at 90, west over J2's pads (J2 is through-hole), down a 45 past J2.2 and along
+  the top into J4 from below: B.Cu stays solid between U1's EP vias and the decaps and under the pair.
 - J4 pin labels on the top silk (G D C ... G); board title on the back between the two bottom via rows.
 
 **Parts:** U1 CH32X035G8U6 C7437027 (extended), J1 Y495 C52209111 (extended), D1 1N5819WS C191023 (SOD-323,
 hand-solder pads), D2 KT-0805G C2297; passives basic, caps 25 V+ (10u C96446 at VDD). Extended types: 2. J2 (ISP
 header), J3 (GPIB plug) and J4 (debug header) DNP, hand-soldered.
 
-**Production (2026-12-10, regenerated after the J2 / R3 / D1 / LED moves; parts unchanged):** `Hardware/production/` generated
+**Production (2026-12-10, regenerated after the J2 / R3 / D1 / LED moves; parts unchanged; J2 is DNP, so its schematic value "ISP" is on no output):** `Hardware/production/` generated
 (`production.sh`; zip `USBGPIB-WCH_1.1.zip`); `parts_audit.py` all parts OK (2026-12-04); LED polarity checked (`led_audit.py`). `jlc_cost.py` (live parts, fees as JLC
 quoted): 5 boards $24.80, 10 boards $28.55 ($2.86 each; V1.0 quoted 5 at $26.51). U1 goes in the CPL at 0° (the toolkit's `^QFN-` +90 on the board's 270°): confirm pin 1 in JLC's placement
 preview, as for every order.
