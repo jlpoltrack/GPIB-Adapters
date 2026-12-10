@@ -52,12 +52,14 @@ spot and bottom edge, 28 mm tall instead of 35. It needs its own case (top and b
 hand-solder pads), D2 KT-0805G C2297; passives basic, caps 25 V+ (10u C96446 at VDD). Extended types: 2. J2 (ISP
 header), J3 (GPIB plug) and J4 (debug header) DNP, hand-soldered.
 
-**Production (2026-12-10, ready to order; regenerated after the owner's layout round, parts unchanged):**
-`Hardware/production/` (`production.sh`; zip `USBGPIB-WCH_1.1.zip`); `parts_audit.py` all parts OK (live, 2026-12-10);
-LED polarity checked (`led_audit.py`). `jlc_cost.py` (python3: KiCad's python has no CA certificates; live parts, fees
-as JLC quoted): 5 boards $24.79, 10 boards $28.54 ($2.85 each). U1 goes in the CPL at 0° (the toolkit's `^QFN-` +90 on
-the board's 270°): confirm pin 1 in JLC's placement preview, as for every order. Tag the ordered commit
-`USBGPIB-WCH-hw-v1.1`.
+**Production: V1.1 ordered at JLC 2026-12-10.** `Hardware/production/` (`production.sh`; zip `USBGPIB-WCH_1.1.zip`);
+`parts_audit.py` all parts OK (live, 2026-12-10); `jlc_cost.py` (python3: KiCad's python has no CA certificates): 5
+boards $24.79, 10 boards $28.54. In JLC's preview the owner turned two parts 180°:
+- U1: the toolkit's `^QFN-` +90 gave 0°, JLC needed 180°. U1 now carries `FT Rotation Offset = 180`, so the files
+  committed after the order give 180° (only that line differs from what was ordered).
+- D2 (C2297): turned to match the silk. Tools-KiCad's JLC gotchas say JLC's model of this LED is reversed (LANGPIB-WCH
+  went through as submitted and lit), so **expect D2 dark on these boards: check it on arrival, turn it round by
+  hand.** The files keep D2's offset; next order, leave D2 as submitted.
 
 **Next:** order when the owner calls it (enclosure done: Tools-CAD `projects/USBGPIB-WCH/`).
 Firmware: bring-up on the first board (`docs/firmware.md` checklist). Note for the circuit: the X035 GPIO has no
