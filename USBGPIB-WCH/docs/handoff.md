@@ -30,8 +30,7 @@ spot and bottom edge, 28 mm tall instead of 35. It needs its own case (top and b
   DIO on the west / north sides, controls south to J3's middle.
 - Top strip, west to east: J4 (pin 1 east), C1 / C2 over VDD (pin 2), J2 (the boot jumper, "BOOT" on the silk
   above it, clear of copper: owner), R3, D1: J2, R3 and D1 on one row on J1's upper VBUS pins, y 78.9 (owner), so
-  VBUS runs straight into D1's anode (0.13 mm over R2's pads; board clearance 0.1). R5 on ATN's drop into J3.11, its
-  GND via east of it.
+  VBUS runs straight into D1's anode (0.13 mm over R2's pads; board clearance 0.1). R5 on ATN's drop into J3.11.
 - R4 + D2 under J4's west "G", midway between J4 and J3, inside one cell of the 3 mm GND via grid (owner: no grid via
   lost); the case's light tube follows D2.
 
@@ -44,9 +43,9 @@ spot and bottom edge, 28 mm tall instead of 35. It needs its own case (top and b
 - +5V from D1 up and west on F.Cu just over J2's pads, down to C2 / C1 / VDD. J2 pin 1 runs straight east
   into R3, R3 straight east into D1's cathode. PC3 (LED) runs as one more lane outside DIO1 (owner): west 0.4 above it, down its 45, then west on
   D2's line into the anode. U1's EP grounds through five vias on the ViaCross footprint's paste-free cross.
-- SDI (SWIO / SWCLK) leaves U1's east side through vias and runs on B.Cu east between grid via rows, north past J2's
-  east side across the USB pair once at 90, west over J2's pads (J2 is through-hole), down a 45 past J2.2 and along
-  the top into J4 from below: B.Cu stays solid between U1's EP vias and the decaps and under the pair.
+- SDI (SWIO / SWCLK, about 30 mm) leaves U1's east side through vias and runs on B.Cu straight north between C2 and
+  J2 (owner; J2 is through-hole), then west along the top into J4 from below. The columns sit east of the U1 EP /
+  decap GND loop, so B.Cu stays solid there; they cross the USB pair under its 45s (SWIO crosses D-'s level run).
 - J4 pin labels on the top silk (G D C ... G); board title on the back between the two bottom via rows.
 
 **Parts:** U1 CH32X035G8U6 C7437027 (extended), J1 Y495 C52209111 (extended), D1 1N5819WS C191023 (SOD-323,
