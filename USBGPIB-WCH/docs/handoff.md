@@ -52,10 +52,12 @@ spot and bottom edge, 28 mm tall instead of 35. It needs its own case (top and b
 hand-solder pads), D2 KT-0805G C2297; passives basic, caps 25 V+ (10u C96446 at VDD). Extended types: 2. J2 (ISP
 header), J3 (GPIB plug) and J4 (debug header) DNP, hand-soldered.
 
-**Production (2026-12-10, regenerated after the J2 / R3 / D1 / LED moves; parts unchanged):** `Hardware/production/` generated
-(`production.sh`; zip `USBGPIB-WCH_1.1.zip`); `parts_audit.py` all parts OK (2026-12-04); LED polarity checked (`led_audit.py`). `jlc_cost.py` (live parts, fees as JLC
-quoted): 5 boards $24.80, 10 boards $28.55 ($2.86 each; V1.0 quoted 5 at $26.51). U1 goes in the CPL at 0° (the toolkit's `^QFN-` +90 on the board's 270°): confirm pin 1 in JLC's placement
-preview, as for every order.
+**Production (2026-12-10, ready to order; regenerated after the owner's layout round, parts unchanged):**
+`Hardware/production/` (`production.sh`; zip `USBGPIB-WCH_1.1.zip`); `parts_audit.py` all parts OK (live, 2026-12-10);
+LED polarity checked (`led_audit.py`). `jlc_cost.py` (python3: KiCad's python has no CA certificates; live parts, fees
+as JLC quoted): 5 boards $24.79, 10 boards $28.54 ($2.85 each). U1 goes in the CPL at 0° (the toolkit's `^QFN-` +90 on
+the board's 270°): confirm pin 1 in JLC's placement preview, as for every order. Tag the ordered commit
+`USBGPIB-WCH-hw-v1.1`.
 
 **Next:** order when the owner calls it (enclosure done: Tools-CAD `projects/USBGPIB-WCH/`).
 Firmware: bring-up on the first board (`docs/firmware.md` checklist). Note for the circuit: the X035 GPIO has no
