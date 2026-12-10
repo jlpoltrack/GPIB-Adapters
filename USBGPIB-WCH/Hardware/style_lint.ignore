@@ -5,4 +5,3 @@ gnd_via_reason 166.840,88.540   # rule 8b: fills the F.Cu pocket between NRFD / 
 gnd_via_reason 169.000,88.540   # rule 8b: pocket between NDAC / IFC (review)
 gnd_via_reason 171.160,88.540   # rule 8b: pocket between IFC / SRQ (review)
 gnd_via_reason 170.750,81.500   # ties the GND strip between D+ / D- at its west end (review); U2 via ties the east end
-teardrop_run J2.1   # owner: J2.1 leaves south-east into R3 on R2's line; the 1.4 mm drop leaves a 0.77 run (R3 lower crowds D+)
