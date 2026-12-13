@@ -15,6 +15,22 @@ let quiet = 0; // > 0 while the page talks to the adapter itself: keep that out 
 let capture: number[] | null = null; // bytes of a listen-only capture in progress
 let captured: Uint8Array<ArrayBuffer> | null = null;
 
+/* --- tabs --------------------------------------------------------------------------------------------- */
+
+const TABS = ['firmware', 'instrument'];
+
+/** Shows the tab named in the URL's hash, the first one by default. */
+function showTab(): void {
+  const hash = location.hash.slice(1);
+  const tab = TABS.includes(hash) ? hash : TABS[0];
+  for (const t of TABS) {
+    $(`panel-${t}`).hidden = t !== tab;
+    const link = document.querySelector(`nav a[href="#${t}"]`)!;
+    if (t === tab) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+}
+
 /* --- terminal ----------------------------------------------------------------------------------------- */
 
 function show(text: string, cls?: string): void {
@@ -65,7 +81,14 @@ async function readLoop(p: SerialPort): Promise<void> {
 }
 
 async function connect(): Promise<void> {
-  const p = await navigator.serial.requestPort({ filters: [USB_FILTER] });
+  let p: SerialPort;
+  try {
+    p = await navigator.serial.requestPort({ filters: [USB_FILTER] });
+  } catch (e) {
+    if (!(e instanceof DOMException && e.name === 'NotFoundError')) throw e;
+    $('version').textContent = 'No port chosen. If the list was empty, the adapter has no instrument or is in its updater.';
+    return;
+  }
   await p.open({ baudRate: 115200 });
   await p.setSignals({ dataTerminalReady: true });
   port = p;
@@ -352,7 +375,7 @@ async function fwUpdate(): Promise<void> {
 
   if (client) { // the settings' serial port is open: restart over it (works on every OS without a WebUSB driver)
     const board = boardFromVer($('version').textContent ?? '');
-    if (!board) throw new Error('Disconnect the serial port first: the adapter did not say which one it is.');
+    if (!board) throw new Error('Disconnect the serial port first (Instrument tab): the adapter did not say which one it is.');
     pending = await firmwareFor(board);
     await client.command('dfu');
     await disconnect();
@@ -391,6 +414,9 @@ function fwGuard(op: () => Promise<void>): () => void {
 }
 
 /* --- wiring ------------------------------------------------------------------------------------------- */
+
+window.addEventListener('hashchange', showTab);
+showTab();
 
 function guard(op: () => Promise<void>): () => void {
   return () => {

@@ -17,6 +17,7 @@ from xyphro's UsbGpib, MIT). Public repo.
 | `docs/` | `reviews.md` (pre-release code reviews: range, result, what was left open) |
 | `todo.md` | open work across the family (board tests, release) |
 | `.github/workflows/pages.yml` | CI: builds and tests the three firmwares and the web flasher; a `v*` tag makes a release |
+| `.github/workflows/site.yml` | run by hand: deploys `main`'s web flasher with the latest release's firmware |
 
 ## Build and test
 
@@ -36,6 +37,7 @@ cd USBGPIB-STM32/web && npm ci && npm test   # web flasher
 
 Flashing, bring-up and production targets: `USBGPIB-STM32/README.md`, `LANGPIB-WCH/docs/firmware.md`,
 `USBGPIB-WCH/docs/firmware.md`. Release: push a `v*` tag; CI builds all three firmwares and publishes a GitHub Release.
+Web flasher change without a firmware release: push `main`, then `gh workflow run site.yml`.
 
 ## Rules
 
@@ -143,3 +145,6 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
 - **Flash checks without an instrument (all boards stay off USB without one): the bootloader's own verify plus "not
   back in DFU within N s"** (`LANGPIB-WCH/Firmware/tools/usb_update.py`, `USBGPIB-STM32/tools/usb_update.py`).
   Reason: owner wants no-instrument validation; the app's USB never appears, so `++ver` can't be read (2026-12-07).
+- **Web flasher: keep firmware update (WebUSB) and the serial tools (Web Serial) on separate tabs, with Connect only on
+  the Instrument tab.** Reason: a board in DFU has no serial port, so the old header's Connect showed the owner an empty
+  list that looked like missing LANGPIB-WCH support (2026-12-13).

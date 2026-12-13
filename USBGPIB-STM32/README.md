@@ -19,7 +19,7 @@ The firmware uses the pid.codes test ID 1209:0001, which must be replaced before
 - GPIB lines driven directly from the MCU's 5 V-tolerant pins in open-drain mode, no bus drivers: fine for about 5 instruments on the bus.
 - USB-C with 5K1 CC pull-downs, SRV05-4 ESD protection, XC6206 3.3 V LDO.
 - DFU bootloader (dapboot), entered from USB or by holding SW1 while plugging in; SWD and UART headers.
-- Browser app (`web/`, Chrome or Edge): settings, bus scan, terminal, plotter capture and firmware updates.
+- Browser app (`web/`, Chrome or Edge): firmware updates on one tab; settings, bus scan, terminal and plotter capture on the other.
 
 ## Connectors
 
@@ -78,14 +78,16 @@ make -C Firmware dfu          # later: the running app restarts into dapboot
 `dfu-util` may end with `unable to read DFU status` (exit 74): that is harmless, dapboot resets as it finishes.
 The app embeds dapboot and rewrites it at boot when it differs, so a USB update of the app updates the bootloader too.
 
-Without dfu-util: open <https://jlpoltrack.github.io/GPIB-Adapters/> in Chrome or Edge, click Update firmware and
-pick the adapter. The page also updates LANGPIB-WCH; it finds which adapter is plugged in and writes the latest
-release. Without an instrument on the bus, hold SW1 while plugging in first.
+Without dfu-util: open <https://jlpoltrack.github.io/GPIB-Adapters/> in Chrome or Edge and, on the Firmware update
+tab, click Update firmware and pick the adapter. The page also updates LANGPIB-WCH; it finds which adapter is
+plugged in and writes the latest release. Without an instrument on the bus, hold SW1 while plugging in first.
 
 Releases: set `APP_FW_VERSION` in every board's `app_config.h`, then push a tag `vX.Y.Z` on main. The workflow
 (`.github/workflows/pages.yml`) builds and tests the firmwares, creates the GitHub Release with
 `USBGPIB-STM32-vX.Y.Z.bin`, `LANGPIB-WCH-vX.Y.Z.dfu` and `USBGPIB-WCH-vX.Y.Z.bin`, and deploys the web page with
 those files (when the repo variable `PAGES_ENABLED` is `true`). Pushes and PRs only build and test.
+A change to the web page alone: run the `site.yml` workflow by hand; it deploys the page from main with the latest
+release's firmware files.
 
 ## Use
 

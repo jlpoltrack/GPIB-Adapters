@@ -261,7 +261,8 @@ after the WCH repo's `docs/bootloader-design.md`.
 ## Firmware update in the browser, and releases
 
 Users update at <https://jlpoltrack.github.io/GPIB-Adapters/> (Chrome or Edge, WebUSB; no dfu-util): Update
-firmware, pick the adapter. The page tells the boards apart by their USB strings (the bootloader by bcdDevice 0xDF10
+firmware (on the tab of that name; the Instrument tab's Connect is serial only and never lists the bootloader),
+pick the adapter. The page tells the boards apart by their USB strings (the bootloader by bcdDevice 0xDF10
 and its DFU-mode interface), sends DFU_DETACH, checks the `.dfu` (suffix CRC, header magic, length and image CRC),
 strips the 16-byte suffix and downloads header + image in 4 KB blocks from block 0, as dfu-util does. Chrome may need
 a second pick for the bootloader (same VID:PID, new device). With no instrument found, hold SW1 while plugging in.

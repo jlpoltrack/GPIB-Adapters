@@ -42,6 +42,7 @@ body {
 
 header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -61,7 +62,6 @@ h2 {
   color: var(--muted);
 }
 
-.sub,
 .hint {
   margin: 2px 0 0;
   color: var(--muted);
@@ -75,7 +75,40 @@ h2 {
   color: var(--error);
 }
 
-main {
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+nav a {
+  padding: 7px 14px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+nav a:hover {
+  color: var(--text);
+}
+
+nav a[aria-current] {
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* an open serial port, seen from the other tab too */
+body.connected nav a[href='#instrument']::after {
+  content: ' ●';
+  color: var(--accent);
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+.panel {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
   gap: 16px;
@@ -153,9 +186,9 @@ button:disabled {
   cursor: default;
 }
 
-body:not(.connected) main section:not(#fw-card) button,
-body:not(.connected) main section:not(#fw-card) input,
-body:not(.connected) main section:not(#fw-card) select {
+body:not(.connected) #panel-instrument section:not(#conn-card) button,
+body:not(.connected) #panel-instrument section:not(#conn-card) input,
+body:not(.connected) #panel-instrument section:not(#conn-card) select {
   pointer-events: none;
   opacity: 0.5;
 }
@@ -169,6 +202,14 @@ body:not(.connected) main section:not(#fw-card) select {
 
 .row h2 {
   margin: 0;
+}
+
+#version {
+  margin: 4px 0 0;
+}
+
+.hint a {
+  color: var(--accent);
 }
 
 #bus-card .row:first-child,
