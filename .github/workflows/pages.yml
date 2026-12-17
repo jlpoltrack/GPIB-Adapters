@@ -1,11 +1,12 @@
 name: Firmware, release and web flasher
 
-# Pushes to main and PRs: build and test the three firmwares and the site (CI only).
+# Pushes and PRs: build and test the three firmwares and the site. A push to a branch of this repo also puts its two
+# web flasher files on the test-builds branch, which the live page offers as test builds (no Pages deploy).
 # A v* tag: the same, then a GitHub Release with the firmware files and a Pages deploy carrying the web flasher's two
 # (USBGPIB-WCH updates through WCH's ROM ISP, which the web flasher doesn't speak: release only).
 on:
   push:
-    branches: [main]
+    branches: ['**', '!test-builds']
     tags: ['v*'] # path filters are not evaluated for tag pushes
     paths:
       - 'USBGPIB-STM32/web/**'
@@ -16,6 +17,7 @@ on:
       - 'gpib-core/**'
       - '.gitmodules'
       - '.github/workflows/pages.yml'
+      - 'tools/publish_test_build.py'
   pull_request:
     paths:
       - 'USBGPIB-STM32/web/**'
@@ -148,6 +150,28 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           path: USBGPIB-STM32/web/dist
+
+  test-build:
+    needs: web
+    if: >- # not from PRs or in forks; the page reads this repo's builds only
+      github.event_name != 'pull_request' && startsWith(github.ref, 'refs/heads/') &&
+      github.repository == 'jlpoltrack/GPIB-Adapters'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # pushes the test-builds branch
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: fw
+      - name: Onto the test-builds branch
+        env: # through the environment: a branch name is not safe inside the script text
+          BRANCH: ${{ github.ref_name }}
+          TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/publish_test_build.py "$BRANCH" "$GITHUB_SHA" fw/stm32/usbgpib.bin fw/wch/langpib.dfu \
+            --remote "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git"
 
   release:
     needs: web

@@ -13,10 +13,10 @@ from xyphro's UsbGpib, MIT). Public repo.
 | `USBGPIB-STM32/` | `Firmware/` (Makefile, `src/`, `bringup/`, submodules in `lib/`), `bootloader/dapboot` (submodule), `Hardware/` (KiCad, production), `Enclosure/`, `web/` (WebUSB flasher site), `tools/`, `docs/` |
 | `LANGPIB-WCH/` | `Firmware/` (app, `bootloader/`, submodules in `lib/`, `tools/`), `Hardware/` (KiCad, production), `Enclosure/`, `tools/`, `docs/` (incl. `handoff.md`, `production-log.csv`) |
 | `USBGPIB-WCH/` | `Firmware/` (app, `test/`, submodule in `lib/`), `Hardware/` (KiCad, production, generated), `Enclosure/`, `docs/` (`hardware.md` pin map, `firmware.md`, `handoff.md`) |
-| `tools/` | `build_hashes.sh`, `dapboot_embedded.py` (see the refactor rule) |
+| `tools/` | `build_hashes.sh`, `dapboot_embedded.py` (see the refactor rule), `publish_test_build.py` (CI: a branch's firmware onto `test-builds`) |
 | `docs/` | `reviews.md` (pre-release code reviews: range, result, what was left open) |
 | `todo.md` | open work across the family (board tests, release) |
-| `.github/workflows/pages.yml` | CI: builds and tests the three firmwares and the web flasher; a `v*` tag makes a release |
+| `.github/workflows/pages.yml` | CI: builds and tests the three firmwares and the web flasher; a branch push updates `test-builds`; a `v*` tag makes a release |
 | `.github/workflows/site.yml` | run by hand: deploys `main`'s web flasher with the latest release's firmware |
 
 ## Build and test
@@ -37,6 +37,7 @@ cd USBGPIB-STM32/web && npm ci && npm test   # web flasher
 
 Flashing, bring-up and production targets: `USBGPIB-STM32/README.md`, `LANGPIB-WCH/docs/firmware.md`,
 `USBGPIB-WCH/docs/firmware.md`. Release: push a `v*` tag; CI builds all three firmwares and publishes a GitHub Release.
+Firmware for a tester without a release: push a branch; the web flasher offers it (`?branch=<name>`).
 Web flasher change without a firmware release: push `main`, then `gh workflow run site.yml`.
 
 ## Rules
@@ -142,6 +143,9 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
   via `BOOT_DEFS -include`), never by editing the submodule.** Reason: the submodule stays upstream's public commit,
   so clones and CI need no fork; a macro can wrap an upstream call (the LED blink wraps `usbd_poll()`), but the
   header reaches every dapboot file, so wrap only calls with one call site (2026-12-07).
+- **Test builds for the web flasher go through the `test-builds` branch, read from raw.githubusercontent.com.** Reason:
+  release assets and CI artifacts send no CORS header, so the page can't fetch them; the page itself deploys only from
+  `main` or a `v*` tag, so a flasher change must reach `main` first (2026-12-17).
 - **Flash checks without an instrument (all boards stay off USB without one): the bootloader's own verify plus "not
   back in DFU within N s"** (`LANGPIB-WCH/Firmware/tools/usb_update.py`, `USBGPIB-STM32/tools/usb_update.py`).
   Reason: owner wants no-instrument validation; the app's USB never appears, so `++ver` can't be read (2026-12-07).

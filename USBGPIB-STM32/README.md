@@ -85,7 +85,15 @@ plugged in and writes the latest release. Without an instrument on the bus, hold
 Releases: set `APP_FW_VERSION` in every board's `app_config.h`, then push a tag `vX.Y.Z` on main. The workflow
 (`.github/workflows/pages.yml`) builds and tests the firmwares, creates the GitHub Release with
 `USBGPIB-STM32-vX.Y.Z.bin`, `LANGPIB-WCH-vX.Y.Z.dfu` and `USBGPIB-WCH-vX.Y.Z.bin`, and deploys the web page with
-those files (when the repo variable `PAGES_ENABLED` is `true`). Pushes and PRs only build and test.
+those files (when the repo variable `PAGES_ENABLED` is `true`). PRs only build and test.
+
+Test builds: a push to any branch also puts its USBGPIB-STM32 and LANGPIB-WCH firmware on the `test-builds` branch
+(`tools/publish_test_build.py`; one build per branch, no history), and the web page offers it under Test build, with
+no deploy. Link a tester straight to one: `https://jlpoltrack.github.io/GPIB-Adapters/?branch=<branch>`. A new build
+can take about 5 minutes to appear (GitHub's cache). It reports the version number in its source, often the last
+release's: have testers quote the commit the page shows. A STM32 test build with another dapboot rewrites the
+bootloader, and so does going back to the release.
+
 A change to the web page alone: run the `site.yml` workflow by hand; it deploys the page from main with the latest
 release's firmware files.
 

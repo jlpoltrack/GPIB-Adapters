@@ -270,7 +270,8 @@ Code: `USBGPIB-STM32/web/src/adapters.ts`, `dfu.ts`.
 
 Releases: push a tag `vX.Y` on main. `.github/workflows/pages.yml` builds and tests both firmwares, creates the GitHub
 Release with `LANGPIB-WCH-vX.Y.dfu` and `USBGPIB-STM32-vX.Y.bin`, and deploys the page with those same files (repo
-variable `PAGES_ENABLED`; the `github-pages` environment must allow `v*` tags). Pushes and PRs only build and test.
+variable `PAGES_ENABLED`; the `github-pages` environment must allow `v*` tags). PRs only build and test; a
+branch push also becomes a test build the page offers (`USBGPIB-STM32/README.md`, Test builds).
 CI uses the xPack toolchain release pinned in the workflow (keep it equal to the local one).
 
 ## Firmware update over Ethernet

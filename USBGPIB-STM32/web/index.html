@@ -29,9 +29,13 @@
         <div class="row fw-steps">
           <button id="fw-update" class="primary">Update firmware</button>
           <label class="check"><input type="radio" name="fw-src" value="latest" id="fw-latest" disabled /> Release</label>
+          <label class="check"><input type="radio" name="fw-src" value="branch" id="fw-branch-radio" disabled /> Test build
+            <select id="fw-branch" aria-label="Branch" disabled><option>none</option></select></label>
           <label class="check"><input type="radio" name="fw-src" value="file" id="fw-file-radio" checked />
             <input type="file" id="fw-file" accept=".bin,.dfu" aria-label="Firmware file" /></label>
         </div>
+        <p id="fw-branch-hint" class="hint" hidden>Test builds are the latest firmware of a branch in the repo: not
+          released, for trying a fix. They may show the last release's version number. To go back, write the Release.</p>
         <progress id="fw-progress" max="1" value="0"></progress>
         <p id="fw-status" aria-live="polite"></p>
         <details>

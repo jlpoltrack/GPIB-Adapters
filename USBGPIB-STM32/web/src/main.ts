@@ -1,6 +1,7 @@
 import './style.css';
 import { PrologixClient } from './prologix';
 import { APP_FILTER, BOOT_FILTER, detach, flash } from './dfu';
+import { BUILDS_URL, buildLabel, parseBuilds, type Build } from './builds';
 import { BOARDS, identify, prepareImage, type Board, type Prepared } from './adapters';
 
 const USB_FILTER = { usbVendorId: 0x1209, usbProductId: 0x0001 };
@@ -275,9 +276,15 @@ interface Release {
   files: Partial<Record<Board, string>>;
 }
 
+/** A checked image and where it came from, e.g. "release v0.4.0". */
+interface Image extends Prepared {
+  source: string;
+}
+
 let release: Release | null = null;
 let awaiting: Board | null = null; // detached, but the updater needs a second pick in the chooser
-let pending: Prepared | null = null; // the image checked before detaching
+let builds: Build[] = [];
+let pending: Image | null = null; // the image checked before detaching
 
 function fwStatus(text: string): void {
   $('fw-status').textContent = text;
@@ -294,32 +301,71 @@ async function findRelease(): Promise<void> {
     if (!r.ok) return;
     release = (await r.json()) as Release;
     $<HTMLInputElement>('fw-latest').disabled = false;
-    $<HTMLInputElement>('fw-latest').checked = true;
+    if (!$<HTMLInputElement>('fw-branch-radio').checked) $<HTMLInputElement>('fw-latest').checked = true;
     $('fw-info').textContent = `${release.version}${release.date ? ` (${release.date})` : ''}`;
   } catch {
     /* only on the published site */
   }
 }
 
-async function firmwareFor(board: Board): Promise<Prepared> {
+/** Lists the branch builds; a link with ?branch=<name> has that one chosen. */
+async function findBuilds(): Promise<void> {
+  const wanted = new URLSearchParams(location.search).get('branch');
+  try {
+    const r = await fetch(`${BUILDS_URL}index.json`, { cache: 'no-store' });
+    if (r.ok) builds = parseBuilds(await r.json());
+  } catch {
+    /* offline, or no builds yet */
+  }
+  const radio = $<HTMLInputElement>('fw-branch-radio');
+  const select = $<HTMLSelectElement>('fw-branch');
+  if (builds.length) {
+    select.replaceChildren(...builds.map((b) => new Option(buildLabel(b), b.branch)));
+    select.disabled = radio.disabled = false;
+  }
+  if (wanted === null) return;
+  if (builds.some((b) => b.branch === wanted)) {
+    select.value = wanted;
+    radio.checked = true;
+    showBranchHint();
+  } else {
+    fwStatus(`There is no test build of the branch "${wanted}".`);
+  }
+}
+
+function showBranchHint(): void {
+  $('fw-branch-hint').hidden = !$<HTMLInputElement>('fw-branch-radio').checked;
+}
+
+async function firmwareFor(board: Board): Promise<Image> {
   let bytes: Uint8Array;
+  let source: string;
   if ($<HTMLInputElement>('fw-latest').checked) {
     const name = release?.files[board];
     if (!name) throw new Error(`This page has no ${BOARDS[board].name} firmware.`);
     const r = await fetch(`./firmware/${name}`, { cache: 'no-store' });
     if (!r.ok) throw new Error(`Could not download ${name}.`);
     bytes = new Uint8Array(await r.arrayBuffer());
+    source = `release ${release!.version}`;
+  } else if ($<HTMLInputElement>('fw-branch-radio').checked) {
+    const b = builds.find((x) => x.branch === $<HTMLSelectElement>('fw-branch').value);
+    const name = b?.files[board];
+    if (!b || !name) throw new Error(`This test build has no ${BOARDS[board].name} firmware.`);
+    const r = await fetch(BUILDS_URL + name, { cache: 'no-store' });
+    if (!r.ok) throw new Error(`Could not download ${name}. If the branch was just updated, reload the page in a few minutes.`);
+    bytes = new Uint8Array(await r.arrayBuffer());
+    source = `test build ${buildLabel(b)}`;
   } else {
     const f = $<HTMLInputElement>('fw-file').files?.[0];
     if (!f) throw new Error('Choose a firmware file first (.bin for USBGPIB-STM32, .dfu for LANGPIB-WCH).');
     bytes = new Uint8Array(await f.arrayBuffer());
+    source = 'the file';
   }
-  return prepareImage(board, bytes);
+  return { ...prepareImage(board, bytes), source };
 }
 
-function sourceLabel(p: Prepared): string {
-  const v = p.version ? `firmware ${p.version}` : 'the firmware';
-  return $<HTMLInputElement>('fw-latest').checked && release ? `${v} from release ${release.version}` : `${v} from the file`;
+function sourceLabel(p: Image): string {
+  return `${p.version ? `firmware ${p.version}` : 'the firmware'} from ${p.source}`;
 }
 
 /** Polls for the board's updater after a detach; null if it doesn't show up (no permission for it yet). */
@@ -450,9 +496,18 @@ $('capture-start').addEventListener('click', guard(captureStart));
 $('capture-stop').addEventListener('click', guard(captureStop));
 $('capture-save').addEventListener('click', captureSave);
 $('fw-update').addEventListener('click', fwGuard(fwUpdate));
-$('fw-file').addEventListener('change', () => ($<HTMLInputElement>('fw-file-radio').checked = true));
+$('fw-file').addEventListener('change', () => {
+  $<HTMLInputElement>('fw-file-radio').checked = true;
+  showBranchHint();
+});
+$('fw-branch').addEventListener('change', () => {
+  $<HTMLInputElement>('fw-branch-radio').checked = true;
+  showBranchHint();
+});
+for (const id of ['fw-latest', 'fw-branch-radio', 'fw-file-radio']) $(id).addEventListener('change', showBranchHint);
 if (!('usb' in navigator)) {
   $('unsupported').hidden = false;
   $<HTMLButtonElement>('fw-update').disabled = true;
 }
 void findRelease();
+void findBuilds();

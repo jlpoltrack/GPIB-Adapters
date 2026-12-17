@@ -152,7 +152,7 @@ button {
   color: inherit;
 }
 
-input:not([type='checkbox']),
+input:not([type='checkbox'], [type='radio']),
 select {
   width: 100%;
   padding: 7px 9px;
@@ -289,9 +289,15 @@ progress {
 
 #fw-card label.check {
   margin: 0;
+  white-space: nowrap;
 }
 
 #fw-card input[type='file'] {
+  width: auto;
+  max-width: 100%;
+}
+
+#fw-card select {
   width: auto;
   max-width: 100%;
 }
