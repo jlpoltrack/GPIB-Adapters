@@ -2,6 +2,9 @@
 
 GPIB (IEEE-488) adapters that plug straight into an instrument's GPIB socket.
 
+**Web page: <https://jlpoltrack.github.io/GPIB-Adapters/>** (Chrome or Edge). Update an adapter's firmware over
+USB and talk to the instrument from the browser, with nothing to install.
+
 | Folder | What it is |
 |---|---|
 | [gpib-core](gpib-core) | Shared, board-independent firmware (descended from xyphro's UsbGpib) |
@@ -20,7 +23,8 @@ make -C LANGPIB-WCH/Firmware       # riscv-none-elf-gcc (xPack)
 make -C USBGPIB-WCH/Firmware       # riscv-none-elf-gcc (xPack)
 ```
 
-Flashing and setup are in each board's README and `docs/firmware.md`.
+Flashing and setup are in each board's README and `docs/firmware.md`; the [web page](https://jlpoltrack.github.io/GPIB-Adapters/)
+flashes released firmware without any tools.
 
 ## Releases
 
