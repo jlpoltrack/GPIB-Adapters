@@ -689,11 +689,7 @@ void vxi_intr_result(vxi_conn_t *c, bool up)
 	c->intr = up ? INTR_UP : INTR_NONE;
 	if (c->stage == ST_WAIT_INTR)
 		reply_result(c, up ? ERR_NONE : ERR_NO_CHANNEL, 0, 0); /* B.6.82, B.6.83 */
-	/* links enabled before the channel existed, SRQ already true: as B.4.14 at enable */
-	if (up && s_srq && gpib_srq())
-		for (unsigned i = 0; i < VXI_MAX_LINKS; i++)
-			if (s_links[i].used && s_links[i].srq_on && (s_links[i].conn == c))
-				send_srq(&s_links[i]);
+	/* no event here for an SRQ already true: VXI-11.2 B.4.15 allows only the edge and the enable */
 }
 
 static void enable_srq(vxi_conn_t *c, xdr_in_t *in)
@@ -1118,23 +1114,15 @@ static void job_done(vxi_conn_t *c)
 	reply_result(c, err, j->done, reason);
 }
 
-/* the next connection waiting for the bus, round robin; a holder's own link goes first. An interface link's
- * addressing holds off the other front ends only: other links re-address the bus, as on an E5810. docmd always gets
- * through: it is how a client recovers the bus from a message another link left open */
+/* the next connection waiting for the bus, round robin. Calls are serialised, messages are not: one left open holds off
+ * the other front ends only, and a link that wants its instrument to itself locks it (VXI-11 B.2.4, B.4.2) */
 static void grant_bus(void)
 {
-	if (s_bus)
-		return;
-	if (s_holder && !gpib_holds_bus(GPIB_OWNER_VXI)) { /* a job aborted or failed (a closed connection's, a poll) */
-		s_holder->end_after = false;
-		s_holder = NULL;
-	}
-	if (s_hold)
+	if (s_bus || s_hold)
 		return;
 	for (unsigned k = 0; k < VXI_MAX_CONNS; k++) {
 		vxi_conn_t *c = &s_conns[(s_rr + k) % VXI_MAX_CONNS];
-		if (c->used && (c->stage == ST_WAIT_BUS) &&
-		    (!s_holder || (s_holder == c->link) || s_holder->intf || (c->proc == DEVICE_DOCMD))) {
+		if (c->used && (c->stage == ST_WAIT_BUS)) {
 			if (start_job(c)) {
 				c->stage = ST_JOB;
 				s_rr = (uint8_t)((s_rr + k + 1) % VXI_MAX_CONNS);

@@ -790,23 +790,21 @@ static void test_bus_sharing(void)
 	vxi_conn_t *ca = vxi_open(VXI_CH_CORE), *cb = vxi_open(VXI_CH_CORE);
 	uint32_t la = link_ok(ca, "gpib0,5"), lb = link_ok(cb, "gpib0,6");
 
-	/* A leaves its instrument addressed mid-message: B waits until A's message ends */
+	/* A leaves its message open: B's call runs, and A goes on where it was (VXI-11 B.2.4: calls are serialised) */
 	assert(write_flags(ca, la, "AB", 0) == 0);
-	send_write(cb, lb, "X\n", 8, 0);
-	spin(20000);
-	assert(!reply_ready(cb) && b->in_len == 0);
-	assert(write_end(ca, la, "C\n") == 0 && dev_got(a, "ABC\n"));
-	xdr_in_t in = reply(cb);
-	assert(xdr_u32(&in) == 0 && dev_got(b, "X\n"));
+	assert(write_end(cb, lb, "X\n") == 0 && dev_got(b, "X\n"));
+	assert(write_end(ca, la, "C\n") == 0 && dev_got(a, "ABC\n") && dev_got(b, "X\n"));
 
-	/* a holder that disconnects is unaddressed, and B goes on */
+	/* another front end waits for an open message; a holder that disconnects is unaddressed, and it goes on */
 	assert(write_flags(ca, la, "DE", 0) == 0);
-	send_write(cb, lb, "Y\n", 8, 0);
+	gpib_job_t tw = { .op = GPIB_OP_WRITE, .addr = 6, .flags = GPIB_EOI | GPIB_END, .buf = (uint8_t *)(uintptr_t)"Y\n",
+	                  .len = 2, .timeout_ms = 1000 };
+	assert(gpib_submit(&tw, GPIB_OWNER_TMC));
 	spin(20000);
-	assert(!reply_ready(cb));
+	assert(tw.status == GPIB_PENDING);
 	vxi_close(ca);
-	in = reply(cb);
-	assert(xdr_u32(&in) == 0 && dev_got(b, "X\nY\n"));
+	spin(20000);
+	assert(tw.status == GPIB_OK && dev_got(b, "X\nY\n"));
 	assert(!gpib_holds_bus(GPIB_OWNER_VXI));
 	vxi_close(cb);
 }
@@ -1397,13 +1395,18 @@ static void test_review(void)
 	li = link_ok(c, "gpib0");
 	assert(gpib_cmds(c, li, "\x3F\x45\x09") == 17 && a->ncmds == 0);
 
-	/* the interrupt channel goes to the client's own address; enabled before it existed with SRQ already true:
-	 * an event once it is up */
+	/* the interrupt channel goes to the client's own address; enabled before it existed with SRQ already true: no
+	 * event when it comes up (VXI-11.2 B.4.15), the next edge sends one */
 	vxi_set_peer(c, 0xC0A80109u);
 	l = link_ok(c, "inst0");
 	assert(srq_on(c, l, true, "early") == 0);
 	raise_srq(a, true);
-	assert(create_intr(c, true) == 0 && s_intr.ip == 0xC0A80109u && s_intr.nrec == 1);
+	assert(create_intr(c, true) == 0 && s_intr.ip == 0xC0A80109u);
+	spin(1000);
+	assert(s_intr.nrec == 0);
+	raise_srq(a, false);
+	raise_srq(a, true);
+	assert(s_intr.nrec == 1);
 	check_srq(0, "early");
 	vxi_close(c);
 }
@@ -1480,8 +1483,8 @@ static void test_srq_once(void)
 	vxi_close(c);
 }
 
-/* docmd on an interface link gets through while a device link's message is open; device links still wait */
-static void test_docmd_recovers(void)
+/* a device link's message left open keeps no other link out, a lock does; docmd ends it or leaves it alone */
+static void test_open_message(void)
 {
 	char data[64];
 	uint32_t reason;
@@ -1493,15 +1496,20 @@ static void test_docmd_recovers(void)
 	sim_answer(a, "0123456789abcdefghijklmnop\n", true);
 	send_read(c, l, 5, 2000, -1);
 	assert(read_reply(c, data, &reason) == 0 && !strcmp(data, "01234") && reason == 1);
+	assert(lock(c, l, 0, 0) == 0);
 	send_read(c2, lb, 5, 100, -1);
-	assert(read_reply(c2, data, &reason) == 15);
+	assert(read_reply(c2, data, &reason) == 11);
+	assert(simple(c, UNLOCK, l) == 0);
+	send_read(c2, lb, 2, 2000, -1); /* another connection, then another link of the same one */
+	assert(read_reply(c2, data, &reason) == 0 && !strcmp(data, "56"));
+	send_read(c, link_ok(c, "gpib0,5"), 1, 2000, -1);
+	assert(read_reply(c, data, &reason) == 0 && !strcmp(data, "7"));
 
-	/* ATN alone leaves the message, and its link's hold, as they were */
+	/* ATN alone leaves the message, and the hold against other front ends, as they were */
 	assert(docmd(c3, li, 0x020002, true, 2, "\0\1", 2) == 0 && docmd(c3, li, 0x020002, true, 2, "\0\0", 2) == 0);
-	send_read(c2, lb, 5, 100, -1);
-	assert(read_reply(c2, data, &reason) == 15 && gpib_holds_bus(GPIB_OWNER_VXI));
-	send_read(c, l, 5, 2000, -1);
-	assert(read_reply(c, data, &reason) == 0 && !strcmp(data, "56789"));
+	assert(gpib_holds_bus(GPIB_OWNER_VXI));
+	send_read(c, l, 2, 2000, -1);
+	assert(read_reply(c, data, &reason) == 0 && !strcmp(data, "89"));
 
 	/* UNL UNT and IFC end the hold; the rest of the answer is still the instrument's to send */
 	assert(gpib_cmds(c3, li, "\x3F\x5F") == 0 && !gpib_holds_bus(GPIB_OWNER_VXI) && !a->talker);
@@ -1579,7 +1587,7 @@ int main(void)
 	test_bad_input();
 	test_review();
 	test_srq_once();
-	test_docmd_recovers();
+	test_open_message();
 	puts("vxi11: all tests passed");
 	return 0;
 }
