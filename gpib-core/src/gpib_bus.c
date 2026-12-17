@@ -646,6 +646,11 @@ uint32_t gpib_rqs_count(void)
 	return s_rqs;
 }
 
+bool gpib_polling(void)
+{
+	return s_active && (s_active->op == GPIB_OP_SPOLL);
+}
+
 bool gpib_holds_bus(uint8_t owner)
 {
 	return s_lock == (int8_t)owner;

@@ -84,6 +84,7 @@ bool gpib_connected(void);
 bool gpib_unplugged(void); /* main loop: not connected on every call for UNPLUG_MS (5 ms) */
 bool gpib_srq(void);
 uint32_t gpib_rqs_count(void); /* serial polls that found RQS: shows an SRQ polled away between two gpib_srq() reads */
+bool gpib_polling(void);       /* a serial poll is on the bus: it makes the instrument drop SRQ before it ends */
 bool gpib_holds_bus(uint8_t owner);              /* that owner left an instrument addressed */
 bool gpib_raw_addressed(void);                    /* that addressing came from GPIB_OP_COMMAND (track()) */
 void gpib_set_address(uint8_t addr);              /* the controller's own primary address 0-30 (0 after reset) */

@@ -153,6 +153,7 @@ static uint8_t     s_rr;
 static bool        s_hold;        /* vxi_hold_bus(): the board's instrument search still has the bus */
 static bool        s_srq;         /* the SRQ line at the last vxi_task() */
 static uint32_t    s_rqs;         /* gpib_rqs_count() at the last vxi_task() */
+static bool        s_srq_polled;  /* an SRQ already reported fell during a serial poll that hasn't ended yet */
 static bool        s_ren;         /* REN for our jobs: docmd REN control turns it off, device_remote on */
 static uint32_t    s_intr_xid;
 
@@ -688,7 +689,8 @@ void vxi_intr_result(vxi_conn_t *c, bool up)
 	c->intr = up ? INTR_UP : INTR_NONE;
 	if (c->stage == ST_WAIT_INTR)
 		reply_result(c, up ? ERR_NONE : ERR_NO_CHANNEL, 0, 0); /* B.6.82, B.6.83 */
-	if (up && gpib_srq()) /* links enabled before the channel existed, SRQ already true: as B.4.14 at enable */
+	/* links enabled before the channel existed, SRQ already true: as B.4.14 at enable */
+	if (up && s_srq && gpib_srq())
 		for (unsigned i = 0; i < VXI_MAX_LINKS; i++)
 			if (s_links[i].used && s_links[i].srq_on && (s_links[i].conn == c))
 				send_srq(&s_links[i]);
@@ -715,17 +717,23 @@ static void enable_srq(vxi_conn_t *c, xdr_in_t *in)
 	memcpy(l->handle, h, n);
 	l->handle_len = (uint8_t)n;
 	reply_result(c, ERR_NONE, 0, 0);
-	if (on && !was_on && (c->intr == INTR_UP) && gpib_srq()) /* SRQ already true (VXI-11.2 B.4.14) */
+	/* SRQ already true (VXI-11.2 B.4.14); while s_srq is still false, srq_task() is about to report the edge */
+	if (on && !was_on && (c->intr == INTR_UP) && s_srq && gpib_srq())
 		send_srq(l);
 }
 
 /* on SRQ's FALSE to TRUE edge, every enabled link with a channel hears of it (VXI-11.2 B.4.13, B.4.15); also an edge
- * a serial poll cleared between two passes (USBTMC polls as soon as it sees SRQ): RQS found while we saw it FALSE */
+ * a serial poll cleared between two passes (USBTMC polls as soon as it sees SRQ): RQS found while we saw it FALSE,
+ * unless that poll is the one that cleared an SRQ already reported (a slow instrument drops SRQ passes before it ends) */
 static void srq_task(void)
 {
 	bool srq = gpib_srq();
 	uint32_t rqs = gpib_rqs_count();
-	bool missed = !s_srq && (rqs != s_rqs);
+	bool missed = !s_srq && ((rqs - s_rqs) > (s_srq_polled ? 1u : 0u));
+	if ((rqs != s_rqs) || !gpib_polling())
+		s_srq_polled = false;
+	if (s_srq && !srq && gpib_polling())
+		s_srq_polled = true;
 	s_rqs = rqs;
 	if ((srq && !s_srq) || missed)
 		for (unsigned i = 0; i < VXI_MAX_LINKS; i++) {
@@ -1083,6 +1091,11 @@ static void job_done(vxi_conn_t *c)
 		link_t *was = s_holder;
 		bool keep = was && was->intf && !c->link->intf && gpib_raw_addressed();
 		s_holder = !gpib_holds_bus(GPIB_OWNER_VXI) ? NULL : keep ? was : c->link;
+		if (s_holder && c->link->intf && !gpib_raw_addressed()) { /* docmd ATN: a device link's message is still open */
+			s_holder = was;
+			if (!was) /* its link went meanwhile */
+				gpib_abort(j);
+		}
 		if (was && was->end_after) {
 			was->end_after = false;
 			end_message(was); /* only if it still holds: gpib_abort of the finished job unaddresses */
@@ -1106,14 +1119,22 @@ static void job_done(vxi_conn_t *c)
 }
 
 /* the next connection waiting for the bus, round robin; a holder's own link goes first. An interface link's
- * addressing holds off the other front ends only: other links re-address the bus, as on an E5810 */
+ * addressing holds off the other front ends only: other links re-address the bus, as on an E5810. docmd always gets
+ * through: it is how a client recovers the bus from a message another link left open */
 static void grant_bus(void)
 {
-	if (s_bus || s_hold)
+	if (s_bus)
+		return;
+	if (s_holder && !gpib_holds_bus(GPIB_OWNER_VXI)) { /* a job aborted or failed (a closed connection's, a poll) */
+		s_holder->end_after = false;
+		s_holder = NULL;
+	}
+	if (s_hold)
 		return;
 	for (unsigned k = 0; k < VXI_MAX_CONNS; k++) {
 		vxi_conn_t *c = &s_conns[(s_rr + k) % VXI_MAX_CONNS];
-		if (c->used && (c->stage == ST_WAIT_BUS) && (!s_holder || (s_holder == c->link) || s_holder->intf)) {
+		if (c->used && (c->stage == ST_WAIT_BUS) &&
+		    (!s_holder || (s_holder == c->link) || s_holder->intf || (c->proc == DEVICE_DOCMD))) {
 			if (start_job(c)) {
 				c->stage = ST_JOB;
 				s_rr = (uint8_t)((s_rr + k + 1) % VXI_MAX_CONNS);
@@ -1139,6 +1160,7 @@ void vxi_init(void)
 	s_holder = NULL;
 	s_hold = false;
 	s_srq = false;
+	s_srq_polled = false;
 	s_rqs = gpib_rqs_count();
 	s_ren = true;
 }

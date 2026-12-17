@@ -143,6 +143,10 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
   via `BOOT_DEFS -include`), never by editing the submodule.** Reason: the submodule stays upstream's public commit,
   so clones and CI need no fork; a macro can wrap an upstream call (the LED blink wraps `usbd_poll()`), but the
   header reaches every dapboot file, so wrap only calls with one call site (2026-12-07).
+- **gpib-core VXI-11: SRQ events come from `srq_task()` alone; other code may send one only for an SRQ it has already
+  seen (`s_srq`), and a serial poll's RQS counts as an edge only if its SRQ wasn't reported yet.** Reason: v0.4.0 sent
+  events twice, for an instrument slow enough to drop SRQ passes before its poll ended (the fast simulator hid it) and
+  when SRQ rose in the pass that served enable_srq; test with `sim_dev_t.slow` >= 400 too (2026-12-17).
 - **Test builds for the web flasher go through the `test-builds` branch, read from raw.githubusercontent.com.** Reason:
   release assets and CI artifacts send no CORS header, so the page can't fetch them; the page itself deploys only from
   `main` or a `v*` tag, so a flasher change must reach `main` first (2026-12-17).

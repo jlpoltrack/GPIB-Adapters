@@ -1408,6 +1408,159 @@ static void test_review(void)
 	vxi_close(c);
 }
 
+/* one SRQ, one event: a slow instrument drops SRQ many passes before the serial poll ends, and SRQ may rise in the
+ * very pass that serves enable_srq */
+static void test_srq_once(void)
+{
+	static const int slow[] = { 0, 20, 100, 400, 2000 };
+	uint32_t stb;
+	for (unsigned i = 0; i < sizeof(slow) / sizeof(slow[0]); i++) {
+		setup();
+		sim_dev_t *d = sim_add(5, -1), *e = sim_add(6, -1);
+		vxi_conn_t *c = vxi_open(VXI_CH_CORE);
+		uint32_t l = link_ok(c, "gpib0,5");
+		assert(srq_on(c, l, true, "H") == 0 && create_intr(c, true) == 0);
+		d->slow = slow[i];
+		for (int n = 1; n <= 3; n++) {
+			raise_srq(d, true);
+			assert(s_intr.nrec == n);
+			assert(generic(c, READSTB, l, &stb) == 0 && stb == 0x40);
+			spin(1000);
+			assert(s_intr.nrec == n);
+		}
+		/* after the poll, a quick one by another front end that clears a new SRQ between two passes still counts */
+		uint8_t sb = 0;
+		gpib_job_t sp = { .op = GPIB_OP_SPOLL, .addr = 5, .buf = &sb, .timeout_ms = 1000 };
+		d->srq = true;
+		assert(gpib_submit(&sp, GPIB_OWNER_TMC));
+		while (sp.status == GPIB_PENDING)
+			gpib_task();
+		spin(10);
+		assert((sb & 0x40) && s_intr.nrec == 4);
+
+		/* another instrument's SRQ that rises once the polled one has dropped its own, the poll still running */
+		raise_srq(d, true);
+		assert(s_intr.nrec == 5);
+		assert(gpib_submit_priority(&sp));
+		for (int k = 0; (k < 100000) && d->srq; k++)
+			spin(1);
+		spin(1);
+		bool running = sp.status == GPIB_PENDING;
+		raise_srq(e, true);
+		spin(20000);
+		assert(sp.status == GPIB_OK && s_intr.nrec == 6);
+		assert(running || (slow[i] < 400)); /* the slow ones do test it */
+		vxi_close(c);
+	}
+
+	setup();
+	sim_dev_t *d = sim_add(5, -1);
+	vxi_conn_t *c = vxi_open(VXI_CH_CORE);
+	uint32_t l = link_ok(c, "gpib0,5");
+	assert(create_intr(c, true) == 0);
+	spin(10);
+	d->srq = true; /* no vxi_task() between this and the call */
+	assert(srq_on(c, l, true, "H") == 0);
+	spin(1000);
+	assert(s_intr.nrec == 1);
+	vxi_close(c);
+
+	setup(); /* the same for the channel coming up */
+	d = sim_add(5, -1);
+	c = vxi_open(VXI_CH_CORE);
+	l = link_ok(c, "gpib0,5");
+	assert(srq_on(c, l, true, "H") == 0);
+	send_create_intr(c, 0x0607B1u, 1, 0);
+	spin(10);
+	d->srq = true;
+	vxi_intr_result(c, true);
+	assert(intr_reply(c) == 0);
+	spin(1000);
+	assert(s_intr.nrec == 1);
+	vxi_close(c);
+}
+
+/* docmd on an interface link gets through while a device link's message is open; device links still wait */
+static void test_docmd_recovers(void)
+{
+	char data[64];
+	uint32_t reason;
+	setup();
+	sim_dev_t *a = sim_add(5, -1);
+	vxi_conn_t *c = vxi_open(VXI_CH_CORE), *c2 = vxi_open(VXI_CH_CORE), *c3 = vxi_open(VXI_CH_CORE);
+	uint32_t l = link_ok(c, "gpib0,5"), lb = link_ok(c2, "gpib0,5"), li = link_ok(c3, "gpib0");
+
+	sim_answer(a, "0123456789abcdefghijklmnop\n", true);
+	send_read(c, l, 5, 2000, -1);
+	assert(read_reply(c, data, &reason) == 0 && !strcmp(data, "01234") && reason == 1);
+	send_read(c2, lb, 5, 100, -1);
+	assert(read_reply(c2, data, &reason) == 15);
+
+	/* ATN alone leaves the message, and its link's hold, as they were */
+	assert(docmd(c3, li, 0x020002, true, 2, "\0\1", 2) == 0 && docmd(c3, li, 0x020002, true, 2, "\0\0", 2) == 0);
+	send_read(c2, lb, 5, 100, -1);
+	assert(read_reply(c2, data, &reason) == 15 && gpib_holds_bus(GPIB_OWNER_VXI));
+	send_read(c, l, 5, 2000, -1);
+	assert(read_reply(c, data, &reason) == 0 && !strcmp(data, "56789"));
+
+	/* UNL UNT and IFC end the hold; the rest of the answer is still the instrument's to send */
+	assert(gpib_cmds(c3, li, "\x3F\x5F") == 0 && !gpib_holds_bus(GPIB_OWNER_VXI) && !a->talker);
+	send_read(c, l, 5, 2000, -1);
+	assert(read_reply(c, data, &reason) == 0 && !strcmp(data, "abcde"));
+	int ifc = a->ifc;
+	assert(docmd(c3, li, 0x020010, true, 1, "", 0) == 0 && a->ifc == ifc + 1 && !gpib_holds_bus(GPIB_OWNER_VXI));
+	send_read(c2, lb, 5, 2000, -1);
+	assert(read_reply(c2, data, &reason) == 0 && !strcmp(data, "fghij"));
+
+	/* a write left open: the same */
+	send_read(c2, lb, 100, 2000, -1);
+	assert(read_reply(c2, data, &reason) == 0);
+	assert(write_flags(c, l, "PART", 0) == 0 && gpib_holds_bus(GPIB_OWNER_VXI));
+	assert(gpib_cmds(c3, li, "\x3F\x5F") == 0 && !gpib_holds_bus(GPIB_OWNER_VXI) && !a->listener);
+
+	/* the open message's link goes while an ATN docmd is on its way: nobody is left holding the bus */
+	assert(write_flags(c, l, "PART", 0) == 0);
+	send_docmd(c3, li, 0x020002, true, 2, "\0\1", 2);
+	vxi_task(); /* its job is queued */
+	vxi_close(c);
+	xdr_in_t in = reply(c3);
+	assert(xdr_u32(&in) == 0);
+	spin(20000);
+	assert(!gpib_holds_bus(GPIB_OWNER_VXI) && !a->listener);
+	assert(write_end(c2, lb, "X\n") == 0);
+
+	/* a connection cut with its docmd, or its serial poll, on the bus or just done: the open message's hold is gone
+	 * from the bus, so its link mustn't keep the others waiting */
+	for (int k = 0; k < 3; k++) {
+		c = vxi_open(VXI_CH_CORE);
+		l = link_ok(c, "gpib0,5");
+		assert(write_flags(c, l, "PART", 0) == 0 && gpib_holds_bus(GPIB_OWNER_VXI));
+		a->slow = 2000;
+		if (k < 2) {
+			send_docmd(c3, li, 0x020000, true, 1, "\x3F\x5F", 2);
+		} else {
+			uint32_t lp = link_ok(c3, "gpib0,5");
+			xdr_out_t o = call(CORE, 1, READSTB);
+			xdr_put_u32(&o, lp);
+			xdr_put_u32(&o, 0);
+			xdr_put_u32(&o, 0);
+			xdr_put_u32(&o, 2000);
+			send(c3, &o);
+		}
+		vxi_task();
+		for (int n = 0; n < ((k == 1) ? 200 : 2); n++) /* k 1: the job ends, vxi_task() hasn't seen it */
+			gpib_task();
+		a->slow = 0;
+		vxi_close(c3);
+		assert(write_end(c2, lb, "Y\n") == 0);
+		c3 = vxi_open(VXI_CH_CORE);
+		li = link_ok(c3, "gpib0");
+		vxi_close(c);
+	}
+	vxi_close(c2);
+	vxi_close(c3);
+}
+
 int main(void)
 {
 	test_portmap();
@@ -1425,6 +1578,8 @@ int main(void)
 	test_intr();
 	test_bad_input();
 	test_review();
+	test_srq_once();
+	test_docmd_recovers();
 	puts("vxi11: all tests passed");
 	return 0;
 }
