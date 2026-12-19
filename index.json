@@ -1,0 +1,22 @@
+{
+ "builds": [
+  {
+   "branch": "main",
+   "commit": "31c23f6db3a74339eb8d4af4a78bf37af76b5605",
+   "files": {
+    "stm32": "USBGPIB-STM32-main-31c23f6.bin",
+    "wch": "LANGPIB-WCH-main-31c23f6.dfu"
+   },
+   "date": "2026-12-17"
+  },
+  {
+   "branch": "vxi11-srq-hold",
+   "commit": "1d345e3a6867d3a5e1611735e74d026def6baa7a",
+   "files": {
+    "stm32": "USBGPIB-STM32-vxi11-srq-hold-1d345e3.bin",
+    "wch": "LANGPIB-WCH-vxi11-srq-hold-1d345e3.dfu"
+   },
+   "date": "2026-12-19"
+  }
+ ]
+}
