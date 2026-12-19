@@ -24,7 +24,7 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | Rec B.4.1, B.4.2, B.4.1 | Several servers, several links per device | ok | 6 TCP connections for portmapper, core and abort together |
 | B.4.2, Obs B.4.5 | At least io_timeout for I/O; lock wait not counted | ok | An infinite io_timeout (>= 0x40000000, 12 days: nearer 2^31 the deadline arithmetic would wrap) is 120 s, as on the E5810; io_timeout 0 answers 15 without touching the bus (Perm B.4.1: does not block); io_timeout starts when the lock is held; enforced also while queued behind another front end (500 ms grace); settling delays (SDC 150 ms, GTL 100 ms) not counted |
 | B.4.3 | At least lock_timeout; 0 fails at once | ok | lock_timeout >= 0x40000000 waits forever |
-| B.4.5 | Closed core connection frees links, locks, channels | ok / open | Links, locks, job and interrupt channel freed; the abort connection isn't tied to it |
+| B.4.5 | Closed core connection frees links, locks, channels | ok | Links, locks, job, interrupt channel and abort connection (until v0.4.0 that stayed open). Its device_abort calls show which core connection an abort connection belongs to; before the first one it counts for every core connection from the same address that had a link when it opened, and closes with the last of them (so one never used, from a client with several core connections, can outlive its own). python-vxi11 keeps its abort connection over `close()` and `open()`, so its next `abort()` fails (set `abort_client = None` after `close()`) |
 | Rec B.4.3 | Detect dead clients | ok | TCP keepalive after 30 s idle, 3 probes 5 s apart: a vanished client's links, locks and bus hold go in ~45 s (the E5810 waits 7200 s; lwIP's default is 2 h 11 min) |
 
 ## VXI-11: the calls (B.6)
@@ -109,8 +109,7 @@ as above. Until the instrument search ends, `inst0` is refused (3) and other cal
 1. Pass control (V11.2 B.5.9): refused with 17. Interface links and docmd are checked on the simulated bus and
    with python-vxi11's InterfaceDevice; a vendor driver (Keysight Connection Expert's remote GPIB interface) not yet.
 2. Secondary addresses 7-30 (gpib-core's address byte holds 0-6).
-3. Judgment calls: tie the abort connection to its core connection (B.4.5); destroy_link of a link mid-message
-   unaddresses the instrument (B.6.11).
+3. Judgment call: destroy_link of a link mid-message unaddresses the instrument (B.6.11).
 4. Owner decisions: links per connection rather than in total; more connections.
 5. The interrupt channel with a VISA that uses it (NI or Keysight on Windows) and a real instrument's SRQ.
 6. Needs the IEEE 488.2-1992 (IEC 60488-2:2004) text (§15, §16.2.4, .7, .8, .9.1, .10.1, .12, .18, .19.1) to settle the "ok?" rows:

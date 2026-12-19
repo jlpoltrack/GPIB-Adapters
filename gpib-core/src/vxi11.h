@@ -21,12 +21,15 @@ typedef struct vxi_conn vxi_conn_t;
 
 void vxi_init(void);
 vxi_conn_t *vxi_open(vxi_channel_t ch);  /* NULL when all connections are in use: refuse the socket */
-void vxi_set_peer(vxi_conn_t *c, uint32_t ip); /* the client's address (host order): its interrupt channel goes
-                                                  there, whatever address create_intr_chan names */
+void vxi_set_peer(vxi_conn_t *c, uint32_t ip); /* the client's address (host order), right after vxi_open():
+                                                  its interrupt channel goes there, whatever address
+                                                  create_intr_chan names, and it ties an abort connection to
+                                                  the client's core connections */
 uint32_t vxi_rx(vxi_conn_t *c, const uint8_t *data, uint32_t len); /* bytes taken; the rest waits for a reply */
 const uint8_t *vxi_tx(vxi_conn_t *c, uint32_t *len);                /* reply bytes to send, or NULL */
 void vxi_tx_done(vxi_conn_t *c, uint32_t n);                         /* n of them were sent */
-bool vxi_failed(const vxi_conn_t *c);    /* garbage on the stream: close the socket (then vxi_close()) */
+bool vxi_failed(const vxi_conn_t *c);    /* garbage on the stream, or an abort channel whose core connection closed:
+                                            close the socket (then vxi_close()); check it after vxi_task() too */
 void vxi_close(vxi_conn_t *c);           /* socket gone: destroys its links, aborts its GPIB job */
 void vxi_task(void);                     /* from the main loop */
 void vxi_hold_bus(bool hold); /* true while the board's instrument search uses the bus: calls wait (io_timeout

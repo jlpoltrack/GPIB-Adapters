@@ -783,6 +783,82 @@ static void test_timeout_and_abort(void)
 	vxi_close(ab);
 }
 
+static uint32_t device_abort(vxi_conn_t *ab, uint32_t lid)
+{
+	xdr_out_t o = call(ABORT, 1, 1);
+	xdr_put_u32(&o, lid);
+	send(ab, &o);
+	xdr_in_t in = reply(ab);
+	return xdr_u32(&in);
+}
+
+static vxi_conn_t *open_from(vxi_channel_t ch, uint32_t ip)
+{
+	vxi_conn_t *c = vxi_open(ch);
+	assert(c);
+	vxi_set_peer(c, ip);
+	return c;
+}
+
+/* the abort channel is released with its core connection (VXI-11 B.4.5) */
+static void test_abort_channel_closes(void)
+{
+	enum { PC1 = 0x0A000001, PC2 = 0x0A000002 };
+	setup();
+	sim_add(5, -1);
+
+	/* never used: the client's only core connection; another client's, and one without a link yet, don't count */
+	vxi_conn_t *other = open_from(VXI_CH_CORE, PC2), *a = open_from(VXI_CH_CORE, PC1), *b = open_from(VXI_CH_CORE, PC1);
+	uint32_t lo = link_ok(other, "inst0"), la = link_ok(a, "inst0");
+	vxi_conn_t *ab = open_from(VXI_CH_ABORT, PC1);
+	vxi_close(other);
+	assert(!vxi_failed(ab));
+	vxi_close(a);
+	assert(vxi_failed(ab));
+	vxi_close(ab);
+
+	/* two core connections of one client: unused, it stays until both are gone (it may be either's) */
+	a = open_from(VXI_CH_CORE, PC1);
+	la = link_ok(a, "inst0");
+	uint32_t lb = link_ok(b, "inst0");
+	ab = open_from(VXI_CH_ABORT, PC1);
+	vxi_close(a);
+	assert(!vxi_failed(ab) && device_abort(ab, la) == 4 && device_abort(ab, lb) == 0);
+	vxi_close(b);
+	assert(vxi_failed(ab));
+	vxi_close(ab);
+
+	/* device_abort shows whose it is: closed with that one, kept when the other goes */
+	a = open_from(VXI_CH_CORE, PC1);
+	b = open_from(VXI_CH_CORE, PC1);
+	la = link_ok(a, "inst0");
+	lb = link_ok(b, "inst0");
+	ab = open_from(VXI_CH_ABORT, PC1);
+	vxi_conn_t *bb = open_from(VXI_CH_ABORT, PC1);
+	assert(device_abort(ab, la) == 0 && device_abort(bb, lb) == 0);
+	vxi_close(a);
+	assert(vxi_failed(ab) && !vxi_failed(bb));
+	vxi_close(ab);
+
+	/* one that served both stays for the one left; a new connection in the old one's slot is not it */
+	a = open_from(VXI_CH_CORE, PC1);
+	la = link_ok(a, "inst0");
+	assert(device_abort(bb, la) == 0);
+	vxi_close(b);
+	assert(!vxi_failed(bb));
+	b = open_from(VXI_CH_CORE, PC1);
+	vxi_close(b);
+	assert(!vxi_failed(bb));
+	vxi_close(a);
+	assert(vxi_failed(bb));
+	vxi_close(bb);
+
+	/* no core connection to tie it to: left to the client */
+	ab = open_from(VXI_CH_ABORT, PC1);
+	assert(device_abort(ab, lo) == 4 && !vxi_failed(ab));
+	vxi_close(ab);
+}
+
 static void test_bus_sharing(void)
 {
 	setup();
@@ -1579,6 +1655,7 @@ int main(void)
 	test_control();
 	test_locks();
 	test_timeout_and_abort();
+	test_abort_channel_closes();
 	test_bus_sharing();
 	test_hold();
 	test_conformance();

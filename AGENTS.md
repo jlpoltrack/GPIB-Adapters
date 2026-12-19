@@ -151,6 +151,10 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
   seen (`s_srq`), and a serial poll's RQS counts as an edge only if its SRQ wasn't reported yet.** Reason: v0.4.0 sent
   events twice, for an instrument slow enough to drop SRQ passes before its poll ended (the fast simulator hid it) and
   when SRQ rose in the pass that served enable_srq; test with `sim_dev_t.slow` >= 400 too (2026-12-17).
+- **gpib-core VXI-11: an abort connection closes with its core connection, but only when it can't be another's: by the
+  links its device_abort calls named, else by client address, waiting for the last candidate.** Reason: B.4.5 requires
+  the close, and nothing on the wire ties the two before the first device_abort; a wrong guess would cut a live
+  client's abort channel (outside conformance test, 2026-12-19).
 - **Test builds for the web flasher go through the `test-builds` branch, read from raw.githubusercontent.com.** Reason:
   release assets and CI artifacts send no CORS header, so the page can't fetch them; the page itself deploys only from
   `main` or a `v*` tag, so a flasher change must reach `main` first (2026-12-17).

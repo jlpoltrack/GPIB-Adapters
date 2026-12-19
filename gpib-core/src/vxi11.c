@@ -115,6 +115,9 @@ struct vxi_conn {
 	uint8_t  ch;
 	uint8_t  intr;                /* intr_t: this core connection's interrupt channel (VXI-11 B.2.9) */
 	uint32_t peer;                /* the client's address (vxi_set_peer), 0 = unknown */
+	bool     linked;              /* core: a create_link succeeded, so the client knows the abort port */
+	bool     abort_used;          /* abort: cores come from its device_abort calls, no longer from the address */
+	uint32_t cores;               /* abort: bit per s_conns[] core connection it may serve; closed with the last */
 	/* record marking */
 	uint8_t  mark[4], nmark;
 	bool     frag_last;
@@ -172,7 +175,7 @@ static const char *proc_name(uint32_t proc)
 
 static const char *const s_chan[] = { [VXI_CH_PORTMAP] = "portmapper", [VXI_CH_CORE] = "core", [VXI_CH_ABORT] = "abort" };
 
-/* garbage on the stream: the shim closes the connection */
+/* garbage on the stream, or an abort channel without its core: the shim closes the connection */
 static void fail(vxi_conn_t *c, const char *why)
 {
 	if (!c->failed)
@@ -242,6 +245,7 @@ static void reply_result(vxi_conn_t *c, uint32_t err, uint32_t n, uint32_t reaso
 	xdr_put_u32(&o, err);
 	switch (c->proc) {
 	case CREATE_LINK: /* n: the link id */
+		c->linked |= !err;
 		xdr_put_u32(&o, n);
 		xdr_put_u32(&o, VXI_ABORT_PORT);
 		xdr_put_u32(&o, VXI_MAX_DATA);
@@ -867,6 +871,8 @@ static void abort_call(vxi_conn_t *c, xdr_in_t *in)
 	trace_note("VXI #%u device_abort link %lu", num(c), (unsigned long)(l ? l->id : 0));
 	if (l) {
 		vxi_conn_t *t = l->conn;
+		c->cores = (c->abort_used ? c->cores : 0) | (1u << num(t));
+		c->abort_used = true;
 		if ((t->link == l) && (t->stage != ST_IDLE) && (t->proc != CREATE_LINK)) { /* create_link: not abortable */
 			t->aborted = true;
 			if (t->stage == ST_JOB)
@@ -1179,6 +1185,28 @@ vxi_conn_t *vxi_open(vxi_channel_t ch)
 void vxi_set_peer(vxi_conn_t *c, uint32_t ip)
 {
 	c->peer = ip;
+	if (c->ch != VXI_CH_ABORT)
+		return;
+	/* whose abort channel it is shows only in device_abort's link: until then, any core connection of this client */
+	for (unsigned i = 0; i < VXI_MAX_CONNS; i++) {
+		const vxi_conn_t *o = &s_conns[i];
+		if (o->used && (o->ch == VXI_CH_CORE) && o->linked && (o->peer == ip))
+			c->cores |= 1u << i;
+	}
+}
+
+/* the abort channel goes with its core connection (B.4.5) */
+static void close_aborts(const vxi_conn_t *core)
+{
+	uint32_t bit = 1u << num(core);
+	for (unsigned i = 0; i < VXI_MAX_CONNS; i++) {
+		vxi_conn_t *a = &s_conns[i];
+		if (!a->used || (a->ch != VXI_CH_ABORT) || !(a->cores & bit))
+			continue;
+		a->cores &= ~bit;
+		if (!a->cores)
+			fail(a, "its core connection closed");
+	}
 }
 
 /* a record too big for rx: only a device_write is read on (its data discarded, then error 5), anything else is
@@ -1267,6 +1295,8 @@ void vxi_close(vxi_conn_t *c)
 	if (c->intr != INTR_NONE) /* the interrupt channel goes with its core connection (B.4.5) */
 		vxi_intr_close(c);
 	c->intr = INTR_NONE;
+	if (c->ch == VXI_CH_CORE)
+		close_aborts(c);
 	c->used = false;
 }
 
