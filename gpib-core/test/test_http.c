@@ -7,6 +7,7 @@
 #include "netcfg.h"
 #include "settings.h"
 #include "instr.h"
+#include "webbus.h"
 #include "board.h"
 
 /* --- fakes -------------------------------------------------------------------------------------------- */
@@ -60,6 +61,44 @@ int board_update_write(const uint8_t *buf, uint32_t n)
 }
 int board_update_end(void) { return s_end_result; }
 void board_update_done(void) { s_dones++; }
+
+/* the bus tools: s_wb_wait runs before an action ends with s_wb as its result */
+static webbus_result_t s_wb;
+static int s_wb_wait, s_wb_cancels, s_wb_starts;
+static bool s_wb_running;
+static bool wb_start(void)
+{
+	if (s_wb_running)
+		return false;
+	s_wb_running = true;
+	s_wb_starts++;
+	return true;
+}
+bool webbus_scan(bool idn)
+{
+	s_wb.scan = true;
+	s_wb.idn = idn;
+	return wb_start();
+}
+bool webbus_send(uint8_t addr, const char *cmd, bool read)
+{
+	s_wb.scan = false;
+	s_wb.addr = addr;
+	s_wb.read = read;
+	strcpy(s_wb.cmd, cmd);
+	return wb_start();
+}
+bool webbus_run(void)
+{
+	if (s_wb_wait > 0) {
+		s_wb_wait--;
+		return false;
+	}
+	s_wb_running = false;
+	return true;
+}
+void webbus_cancel(void) { s_wb_cancels += s_wb_running; s_wb_running = false; }
+const webbus_result_t *webbus_result(void) { return &s_wb; }
 
 static char     s_in[300000], s_out[16384];
 static uint32_t s_in_len, s_in_pos, s_out_len, s_room, s_chunk;
@@ -251,7 +290,99 @@ static void test_form(void)
 	assert(strstr(post("mode=dhcp&vxi=&autoid=slower"), "msg ok") && !settings.vxi_intf[0]);
 	assert(settings.autoid == AUTOID_SLOWER);
 	assert(strstr(post("mode=dhcp"), "msg ok") && (settings.autoid == AUTOID_SLOWER)); /* absent: kept */
+
+	/* Quiet: needs its address 1-30; nothing changes without one */
+	assert(strstr(s_out, "name=\"qaddr\" class=\"n\" inputmode=\"numeric\" value=\"\""));
+	static const char *const bad_q[] = { "", "&qaddr=", "&qaddr=0", "&qaddr=31", "&qaddr=x7", "&qaddr=1234" };
+	for (unsigned i = 0; i < sizeof(bad_q) / sizeof(bad_q[0]); i++) {
+		char f[64];
+		snprintf(f, sizeof(f), "mode=dhcp&autoid=quiet%s", bad_q[i]);
+		assert(strstr(post(f), "msg bad") && strstr(s_out, "Quiet needs") && (settings.autoid == AUTOID_SLOWER));
+	}
+	strcpy(settings.id, "OLD,CACHE");
+	assert(strstr(post("mode=dhcp&autoid=quiet&qaddr=+9+"), "msg ok"));
+	assert((settings.autoid == AUTOID_QUIET) && (settings.gpib_addr == 9) && !settings.id[0]);
+	assert(strstr(s_out, "\"quiet\" selected>") && strstr(s_out, "inputmode=\"numeric\" value=\"9\""));
+	assert(strstr(post("mode=dhcp&autoid=on&qaddr=12"), "msg ok") && (settings.autoid == AUTOID_ON)); /* qaddr unused */
+	assert(settings.gpib_addr == 9);
 	settings.autoid = AUTOID_ON;
+}
+
+static const char *post_bus(const char *form)
+{
+	static char req[1024];
+	snprintf(req, sizeof(req), "POST /bus HTTP/1.1\r\nHost: langpib-34f0.local\r\nContent-Length: %u\r\n\r\n%s",
+	         (unsigned)strlen(form), form);
+	return get(req, 9, 500);
+}
+
+static void test_bus(void)
+{
+	setup();
+	assert(strstr(get("GET / HTTP/1.1\r\n\r\n", 1000, 100000), "<a href=\"/bus\">"));
+	const char *r = get("GET /bus HTTP/1.1\r\n\r\n", 1000, 100000);
+	assert(!strncmp(r, "HTTP/1.1 200 OK", 15) && strstr(r, "text/html") && (content_length(r) == strlen(body_of(r))));
+	assert(strstr(r, "value=\"scan\"") && strstr(r, "name=\"addr\" class=\"n\" inputmode=\"numeric\" value=\"7\""));
+	assert(!strstr(r, "<h2>Found") && !strstr(r, "<h2>Result"));
+
+	/* a scan with *IDN?: the page waits for it, then lists what answered */
+	memset(&s_wb, 0, sizeof(s_wb));
+	s_wb.ndev = 2;
+	s_wb.dev[0].addr = 3;
+	strcpy(s_wb.dev[0].id, "ACME,<DMM>,1");
+	s_wb.dev[1].addr = 22;
+	s_wb.dev[1].status = WB_TIMEOUT;
+	s_wb_wait = 50;
+	r = post_bus("do=scan&idn=1");
+	assert(!s_wb_wait && s_wb.idn && (content_length(r) == strlen(body_of(r))));
+	assert(strstr(r, "<td>GPIB 3</td><td>ACME,&lt;DMM&gt;,1</td>") && strstr(r, "no answer to *IDN?"));
+	assert(strstr(r, "name=\"idn\" value=\"1\" checked"));
+	s_wb.idn = false;
+	assert(strstr(post_bus("do=scan"), "<td>GPIB 22</td><td><span class=\"sub\">listens</span>") && !s_wb.idn);
+
+	/* a query: the command back in the form, the reply shown */
+	memset(&s_wb, 0, sizeof(s_wb));
+	strcpy(s_wb.reply, "+1.234<E-3");
+	s_wb.reply_len = 10;
+	r = post_bus("do=query&addr=12&cmd=MEAS%3AVOLT%3F");
+	assert((s_wb.addr == 12) && s_wb.read && !strcmp(s_wb.cmd, "MEAS:VOLT?"));
+	assert(strstr(r, "<pre>+1.234&lt;E-3</pre>") && strstr(r, "10 bytes") && strstr(r, "value=\"MEAS:VOLT?\""));
+	assert(strstr(r, "inputmode=\"numeric\" value=\"12\""));
+	s_wb.reply_len = 0;
+	r = post_bus("do=write&addr=12&cmd=*RST");
+	assert(!s_wb.read && !strcmp(s_wb.cmd, "*RST") && !strstr(r, "Reply"));
+	s_wb.status = WB_NO_LISTENER;
+	assert(strstr(post_bus("do=write&addr=4&cmd=X"), "No instrument listens there."));
+	s_wb.status = WB_OK;
+
+	/* refused before anything starts */
+	int starts = s_wb_starts;
+	assert(strstr(post_bus("do=query&addr=31&cmd=X"), "The GPIB address is 0-30."));
+	assert(strstr(post_bus("do=query&addr=&cmd=X"), "The GPIB address is 0-30."));
+	assert(strstr(post_bus("do=query&addr=3&cmd="), "Type a command"));
+	assert(strstr(post_bus("do=nothing"), "Unknown action"));
+	assert(s_wb_starts == starts);
+	static char big[700];
+	memset(big, 'A', sizeof(big) - 1);
+	assert(!strncmp(post_bus(big), "HTTP/1.1 413", 12));
+
+	/* the asker goes while it runs: cancelled, and the next one may start */
+	const char *q = "POST /bus HTTP/1.1\r\nContent-Length: 9\r\n\r\ndo=scan&x";
+	http_reset(&s_h);
+	strcpy(s_in, q);
+	s_in_len = (uint32_t)strlen(q);
+	s_in_pos = s_out_len = 0;
+	s_chunk = 1000;
+	s_room = 1000;
+	s_wb_wait = 1000;
+	s_wb_cancels = 0;
+	for (int i = 0; i < 10; i++)
+		http_run(&s_h);
+	assert(s_wb_running && !s_out_len);
+	http_reset(&s_h);
+	assert((s_wb_cancels == 1) && !s_wb_running);
+	s_wb_wait = 0;
+	assert(strstr(post_bus("do=scan"), "<h2>Found"));
 }
 
 /* POST /update with the body; pw NULL: no password header; len false: no Content-Length */
@@ -462,6 +593,7 @@ int main(void)
 	test_errors();
 	test_waits_for_request();
 	test_form();
+	test_bus();
 	test_update();
 	test_update_superseded();
 	test_searching();

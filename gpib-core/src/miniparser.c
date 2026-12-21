@@ -117,6 +117,15 @@ void cmd_autoid_query(void)
 {
 	switch(settings.autoid)
 	{
+		case AUTOID_QUIET: {
+			char q[9] = "quiet ";
+			uint8_t a = settings.gpib_addr, n = 6;
+			if (a >= 10)
+				q[n++] = (char)('0' + a / 10u % 10u);
+			q[n++] = (char)('0' + a % 10u);
+			set_internal_response((void*)q, n);
+			break;
+		}
 		case AUTOID_SLOWEST:
 			set_internal_response((void*)"slowest", 7);
 			break;

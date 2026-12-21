@@ -598,6 +598,11 @@ void gpib_abort(gpib_job_t *job)
 	}
 }
 
+bool gpib_queued(const gpib_job_t *job)
+{
+	return (job->status == GPIB_PENDING) && (job != s_active) && (job != s_suspended);
+}
+
 gpib_status_t gpib_run(gpib_job_t *job, uint8_t owner)
 {
 	if (!gpib_submit(job, owner))

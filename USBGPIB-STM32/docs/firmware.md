@@ -56,6 +56,7 @@ Extensions:
 | Command | Purpose |
 |---|---|
 | `++autoid on\|off\|slow\|slower\|slowest` | read `*IDN?` at start-up for the USB serial number |
+| `++autoid quiet [addr]` | no bus traffic at start-up (no search, `*IDN?` or REN pulse): the instrument is at `addr` (1-30; default `++addr`'s); `!autoid quiet [addr]` on USBTMC |
 | `++idstring short\|normal` | short or full serial string |
 | `++scan` | list responding addresses |
 | `++lon 1` | listen-only capture, e.g. plotter output, until the next input |

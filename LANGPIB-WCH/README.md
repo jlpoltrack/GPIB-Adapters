@@ -12,6 +12,17 @@ HR911105A MagJack (JLC-fitted), USB-C (bus-powered), 4 layers, 57.15 x 46.2 mm, 
 66332A over USB (USBTMC, Prologix) and Ethernet (VXI-11, raw SCPI 5025, Prologix 1234, web page); what is still
 unverified is listed in [docs/firmware.md](docs/firmware.md) "Still to verify".
 
+## Web page
+
+Open `http://langpib-XXXX.local/` (`XXXX`: the last two bytes of the MAC) or the adapter's IP address. It shows the
+instrument, its VISA strings and the network, holds the settings and the firmware update, and `/bus` scans the bus and
+sends commands ([docs/firmware.md](docs/firmware.md), "Web page"). Screenshots from the host server's simulated
+instrument:
+
+| Adapter and settings | Bus scan | Query |
+|---|---|---|
+| ![Adapter page](docs/web/home.png) | ![Bus scan](docs/web/bus-scan.png) | ![Query](docs/web/bus-query.png) |
+
 ## Hardware notes
 
 - **RJ45 (J2):** HanRun HR911105A with magnetics, Bob Smith termination and LEDs inside, through-hole, fitted by JLC.

@@ -136,7 +136,8 @@ int main(void)
 	net_init();
 	board_log("PHY id 0x%08lx\n", (unsigned long)net_phy_id());
 
-	static const char *const autoid[] = { "*IDN?", "off", "*IDN? after 5 s", "*IDN? after 15 s", "*IDN? after 30 s" };
+	static const char *const autoid[] = { "*IDN?", "off", "*IDN? after 5 s", "*IDN? after 15 s", "*IDN? after 30 s",
+	                                      "quiet" };
 	uint32_t search_start = board_millis();
 	board_log("GPIB: searching for the instrument (start-up ID %s)\n",
 	          (settings.autoid < sizeof(autoid) / sizeof(autoid[0])) ? autoid[settings.autoid] : "?");

@@ -195,20 +195,26 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
   list` scans interfaces on Linux only). Passes against `vxi11_host` and on board 1 (see "Still to verify").
 - **Web page** (gpib-core `http.c`, TCP 80, three connections, a new one replaces the oldest):
   - `/`: the instrument (GPIB address, `*IDN?`, VISA strings), the network (address, mask, gateway, MAC), serial and
-    firmware, and a form for the network settings (`POST /net`, the same `net` command, plus the start-up
-    instrument ID query: on, off, or after 5, 15 or 30 s, as `++autoid`; invalid values are refused with a message,
-    nothing changes), and the firmware update form (`POST /update`, below; a password field only once one is set). While the
+    firmware, a link to `/bus`, and a form for the settings (`POST /net`, the same `net` command, plus the start-up
+    instrument ID query: on, off, after 5, 15 or 30 s, or Quiet with the instrument's address, as `++autoid`; invalid
+    values are refused with a message, nothing changes), and the firmware update form (`POST /update`, below; a password field only once one is set). While the
     instrument search runs, "Searching for an instrument" in place of the instrument and VISA strings.
+  - `/bus` (gpib-core `webbus.c`): scan addresses 1-30 for listeners, optionally asking each `*IDN?`, and send one
+    command to an address (Write, or Query, which reads the reply: up to 512 bytes, to LF or EOI). The jobs run as
+    their own bus owner while the main loop goes on; one action at a time for the whole server. Refused while the
+    instrument search runs; a job still waiting after 5 s behind another client's bus hold (an open message, a VXI-11
+    lock) gives up as "busy". No authentication, like ports 1234 and 5025.
   - `/lxi/identification`: the LXI identification XML (schema 1.0; while searching, no instrument and no address strings), for Keysight Connection Expert, NI MAX and the
     like. It validates against the LXI Consortium's XSD. `LXIVersion` says 1.6, but the adapter isn't LXI-certified
     and doesn't do the rest of LXI (LAN reset button, LCI, IPv6).
   - No authentication for the settings, like ports 1234 and 5025, which can change the same; the firmware update
-    needs the password only if one is set. A POST (settings or update) from a browser must come from the adapter's
+    needs the password only if one is set. A POST (settings, bus or update) from a browser must come from the adapter's
     own page: an `Origin` other than `http://<its address or name>` or a `Host` that isn't its address, `<hostname>`
     or `<hostname>.local` gets 403, so another site's script (a `no-cors` fetch needs no preflight) or a rebound DNS
     name can't change settings or install firmware. curl and `make netdfu` send neither and are unaffected. The page is rendered again for
     each TCP window rather than buffered, so it costs no RAM per connection beyond the request (~500 B).
-  - On the Mac: `make host` in gpib-core, `build/host/vxi11_host` serves the page on `http://127.0.0.1:8080/`.
+  - On the Mac: `make host` in gpib-core, `build/host/vxi11_host` serves the page on `http://127.0.0.1:8080/`;
+    gpib-core `tools/web_screenshots.sh` regenerates the screenshots in `docs/web/`.
 
 ## Raw SCPI (TCP 5025) and Prologix (TCP 1234)
 

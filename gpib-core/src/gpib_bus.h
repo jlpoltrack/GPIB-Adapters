@@ -42,7 +42,7 @@ typedef enum {
 #define GPIB_SOFT_TMO   0x10 /* READ: timeout_ms is per byte and ends the message normally (timed_out set) */
 #define GPIB_BYTE_TMO   0x20 /* WRITE, TALK_ONLY: timeout_ms restarts with each byte the listener takes */
 
-enum { GPIB_OWNER_TMC, GPIB_OWNER_CDC, GPIB_OWNER_VXI, GPIB_OWNER_RAW, GPIB_OWNER_PX_NET, GPIB_OWNERS }; /* RAW: TCP 5025, PX_NET: Prologix on TCP 1234 */
+enum { GPIB_OWNER_TMC, GPIB_OWNER_CDC, GPIB_OWNER_VXI, GPIB_OWNER_RAW, GPIB_OWNER_PX_NET, GPIB_OWNER_WEB, GPIB_OWNERS }; /* RAW: TCP 5025, PX_NET: Prologix on TCP 1234, WEB: the web page's bus tools */
 /* job->owner of a priority job and of the bus's own unaddress (not front ends: no queue slot) */
 enum { GPIB_OWNER_PRIO = GPIB_OWNERS, GPIB_OWNER_BUS, GPIB_OWNER_CODES };
 
@@ -76,6 +76,7 @@ bool gpib_submit(gpib_job_t *job, uint8_t owner); /* false while that owner has 
 bool gpib_submit_priority(gpib_job_t *job);       /* false while another priority job is queued */
 void gpib_task(void);
 void gpib_abort(gpib_job_t *job);                 /* ends the job now as GPIB_ABORTED; once finished, ends its message */
+bool gpib_queued(const gpib_job_t *job);          /* submitted, not started: another owner has the bus */
 gpib_status_t gpib_run(gpib_job_t *job, uint8_t owner); /* blocking, for start-up */
 uint8_t gpib_last_owner(void); /* the front end that last submitted a job (priority jobs don't count) */
 void gpib_ifc(void);                              /* aborts every job, then interface clear */
