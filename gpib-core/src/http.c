@@ -21,7 +21,7 @@ static const char *const s_autoid[] = {
 static const char *const s_autoid_text[] = {
 	[AUTOID_ON] = "Ask *IDN? (then ID?)", [AUTOID_OFF] = "Off: name it by its GPIB address",
 	[AUTOID_SLOW] = "Ask after 5 s", [AUTOID_SLOWER] = "Ask after 15 s", [AUTOID_SLOWEST] = "Ask after 30 s",
-	[AUTOID_QUIET] = "Quiet: no bus traffic, instrument at the address below",
+	[AUTOID_QUIET] = "Quiet: no search or *IDN?, instrument at the address below",
 };
 _Static_assert(sizeof(s_autoid) / sizeof(s_autoid[0]) == AUTOID_MODES, "a form value for every auto-ID mode");
 enum { UPD_STAGED, UPD_PW, UPD_WAIT, UPD_LENGTH, UPD_TOO_LARGE, UPD_IMAGE, UPD_FLASH, UPD_SUPERSEDED };
@@ -406,7 +406,7 @@ static void page_home(out_t *o, const http_t *h, const info_t *in)
 	if ((settings.autoid == AUTOID_QUIET) && settings_quiet_addr_ok())
 		out_u(o, settings.gpib_addr);
 	outs(o, "\"> <span class=\"sub\">GPIB address 1-30; only for Quiet, which skips the search for the "
-	        "instrument, *IDN? and the REN pulse</span></td></tr>\n</table>\n"
+	        "instrument, *IDN? and the REN pulse (only the power-up IFC remains)</span></td></tr>\n</table>\n"
 	        "<p><button>Save</button> <span class=\"sub\">Applies at the next reset: power, <code>++rst</code> or "
 	        "<code>!reset</code>.</span></p></form>\n");
 	if (board_update_supported())
@@ -632,7 +632,7 @@ static void response(out_t *o, const http_t *h, const info_t *in)
 	out_u(o, h->body_size);
 	if (h->page == PG_METHOD)
 		outs(o, "\r\nAllow: GET, HEAD, POST");
-	outs(o, "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+	outs(o, "\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n"); /* no framed POSTs */
 	if (h->method != M_HEAD)
 		body(o, h, in);
 }
@@ -680,19 +680,19 @@ static void trim(char *s)
 	memmove(s, &s[i], n - i + 1);
 }
 
-/* a decimal number of 1-3 digits, else -1 */
+/* a decimal number up to 999 (leading zeros allowed), else -1 */
 static int number(const char *s)
 {
 	int v = 0, n = 0;
-	for (; (*s >= '0') && (*s <= '9') && (n < 3); s++, n++)
+	for (; (*s >= '0') && (*s <= '9') && (v <= 999); s++, n++)
 		v = v * 10 + (*s - '0');
-	return (n && !*s) ? v : -1;
+	return (n && !*s && (v <= 999)) ? v : -1;
 }
 
 static uint8_t apply_form(const char *b)
 {
 	char mode[8] = "", ip[16] = "", mask[16] = "", gw[16] = "", name[NETCFG_NAME_MAX + 2] = "";
-	char vxi[NETCFG_VXI_MAX + 2] = "", autoid[8] = "", qaddr[4] = "";
+	char vxi[NETCFG_VXI_MAX + 2] = "", autoid[8] = "", qaddr[12] = ""; /* longer than a number: refused, not cut */
 	uint8_t a[4], m[4];
 	int quiet = -1;
 	bool has_name = form_get(b, "name", name, sizeof(name));
@@ -764,7 +764,7 @@ static uint8_t apply_form(const char *b)
 /* the /bus form: starts a scan or a write/query (the page then waits in ST_BUS), or says why not */
 static uint8_t apply_bus(http_t *h, const char *b)
 {
-	char act[8] = "", qaddr[4] = "", cmd[WEBBUS_CMD_MAX + 2] = "";
+	char act[8] = "", qaddr[12] = "", cmd[WEBBUS_CMD_MAX + 2] = "";
 	form_get(b, "do", act, sizeof(act));
 	bool scan = !strcmp(act, "scan"), query = !strcmp(act, "query"), write = !strcmp(act, "write");
 	if (!scan && !query && !write)
@@ -795,7 +795,7 @@ static uint8_t apply_bus(http_t *h, const char *b)
 
 /* --- request --------------------------------------------------------------------------------------------------- */
 
-void http_init(http_t *h, const port_t *port)
+void http_release(http_t *h)
 {
 	if (s_upd_owner == h) /* the connection went: its upload is abandoned */
 		s_upd_owner = NULL;
@@ -803,6 +803,11 @@ void http_init(http_t *h, const port_t *port)
 		webbus_cancel();
 		s_bus_owner = NULL;
 	}
+}
+
+void http_init(http_t *h, const port_t *port)
+{
+	http_release(h);
 	memset(h, 0, sizeof(*h));
 	h->port = port;
 }

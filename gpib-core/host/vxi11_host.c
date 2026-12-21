@@ -473,6 +473,8 @@ int main(int argc, char **argv)
 			for (int i = 0; i < WEB_CONNS; i++)
 				if (s_web[i].fd >= 0)
 					http_run(&s_http[i]);
+				else
+					http_release(&s_http[i]);
 			gpib_task();
 		}
 		for (int i = 0; i < VXI_MAX_CONNS; i++)

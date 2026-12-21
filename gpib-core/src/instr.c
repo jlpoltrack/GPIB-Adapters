@@ -170,7 +170,7 @@ bool instr_startup(void (*idle)(void))
 	board_led_mode(LED_ON);
 
 	uint8_t autoid = settings.autoid;
-	if ((autoid == AUTOID_QUIET) && settings_quiet_addr_ok()) { /* nothing on the bus until a client asks */
+	if ((autoid == AUTOID_QUIET) && settings_quiet_addr_ok()) { /* nothing more on the bus until a client asks */
 		gpib_addr = settings.gpib_addr;
 		set_internal_id(true);
 		goto ready;

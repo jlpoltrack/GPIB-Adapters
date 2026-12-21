@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escapeData, PrologixClient } from './prologix';
+import { autoidArg, autoidView, escapeData, PrologixClient } from './prologix';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -71,5 +71,18 @@ describe('PrologixClient', () => {
     const c = new PrologixClient(async () => {}, (b) => seen.push(dec.decode(b)));
     c.feed(enc.encode('x'));
     expect(seen).toEqual(['x']);
+  });
+});
+
+describe('autoid', () => {
+  it('splits a Quiet reply into mode and address', () => {
+    expect(autoidView('quiet 7')).toEqual({ mode: 'quiet', addr: '7' });
+    expect(autoidView('slower')).toEqual({ mode: 'slower', addr: '' });
+  });
+  it('needs an address 1-30 for Quiet', () => {
+    expect(autoidArg('on', '')).toBe('on');
+    expect(autoidArg('quiet', ' 12 ')).toBe('quiet 12');
+    expect(autoidArg('quiet', '007')).toBe('quiet 7');
+    for (const bad of ['', '0', '31', 'x', '1.5']) expect(autoidArg('quiet', bad)).toBeNull();
   });
 });

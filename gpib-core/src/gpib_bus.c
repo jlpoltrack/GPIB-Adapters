@@ -228,9 +228,12 @@ static void start(gpib_job_t *j)
 	j->deadline = board_millis() + j->timeout_ms;
 	if (j->flags & GPIB_SOFT_TMO) /* the per-byte timeout starts with the data; addressing gets a second */
 		j->deadline += 1000;
-	for (uint8_t i = 0; i < j->nprog; i++) /* settling delays (after SDC, GTL) don't count against the timeout */
+	for (uint8_t i = 0; i < j->nprog; i++) { /* settling delays (after SDC, GTL) don't count against the timeout */
 		if (j->prog[i] >= 0x200)
 			j->deadline += (j->prog[i] & 0xFFu) + 1u;
+		if ((j->prog[i] == P_REN) && !phy_ren_asserted()) /* nor REN's 100 ms false first */
+			j->deadline += 101u;
+	}
 }
 
 static void pick(void)

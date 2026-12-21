@@ -8,7 +8,8 @@
  * Edit the fields of `settings`, then call settings_changed(). */
 
 enum { AUTOID_ON, AUTOID_OFF, AUTOID_SLOW, AUTOID_SLOWER, AUTOID_SLOWEST, AUTOID_QUIET, AUTOID_MODES };
-/* AUTOID_QUIET: no bus traffic at start-up; the instrument is at gpib_addr, set by settings_quiet() */
+/* AUTOID_QUIET: no addressing, *IDN? or REN pulse at start-up (gpib_init()'s IFC remains); the instrument is at
+ * gpib_addr, set by settings_quiet() */
 enum { USB_MODE_BOTH, USB_MODE_TMC, USB_MODE_CDC }; /* interfaces besides DFU runtime */
 enum { NET_MODE_DHCP, NET_MODE_STATIC };              /* DHCP falls back to AutoIP (169.254.x.x) */
 

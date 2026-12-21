@@ -303,6 +303,9 @@ static void test_form(void)
 	assert(strstr(post("mode=dhcp&autoid=quiet&qaddr=+9+"), "msg ok"));
 	assert((settings.autoid == AUTOID_QUIET) && (settings.gpib_addr == 9) && !settings.id[0]);
 	assert(strstr(s_out, "\"quiet\" selected>") && strstr(s_out, "inputmode=\"numeric\" value=\"9\""));
+	assert(strstr(post("mode=dhcp&autoid=quiet&qaddr=0012"), "msg ok") && (settings.gpib_addr == 12)); /* whole field */
+	assert(strstr(post("mode=dhcp&autoid=quiet&qaddr=1200000000000"), "msg bad") && (settings.gpib_addr == 12));
+	assert(strstr(post("mode=dhcp&autoid=quiet&qaddr=9"), "msg ok"));
 	assert(strstr(post("mode=dhcp&autoid=on&qaddr=12"), "msg ok") && (settings.autoid == AUTOID_ON)); /* qaddr unused */
 	assert(settings.gpib_addr == 9);
 	settings.autoid = AUTOID_ON;
@@ -347,7 +350,9 @@ static void test_bus(void)
 	r = post_bus("do=query&addr=12&cmd=MEAS%3AVOLT%3F");
 	assert((s_wb.addr == 12) && s_wb.read && !strcmp(s_wb.cmd, "MEAS:VOLT?"));
 	assert(strstr(r, "<pre>+1.234&lt;E-3</pre>") && strstr(r, "10 bytes") && strstr(r, "value=\"MEAS:VOLT?\""));
-	assert(strstr(r, "inputmode=\"numeric\" value=\"12\""));
+	assert(strstr(r, "inputmode=\"numeric\" value=\"12\"") && strstr(r, "X-Frame-Options: DENY"));
+	post_bus("do=query&addr=0014&cmd=X");
+	assert(s_wb.addr == 14);
 	s_wb.reply_len = 0;
 	r = post_bus("do=write&addr=12&cmd=*RST");
 	assert(!s_wb.read && !strcmp(s_wb.cmd, "*RST") && !strstr(r, "Reply"));
@@ -379,7 +384,7 @@ static void test_bus(void)
 	for (int i = 0; i < 10; i++)
 		http_run(&s_h);
 	assert(s_wb_running && !s_out_len);
-	http_reset(&s_h);
+	http_release(&s_h); /* what the socket layer does once the connection has closed */
 	assert((s_wb_cancels == 1) && !s_wb_running);
 	s_wb_wait = 0;
 	assert(strstr(post_bus("do=scan"), "<h2>Found"));

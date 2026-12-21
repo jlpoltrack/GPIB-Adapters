@@ -88,8 +88,10 @@
               <option value="on">On</option><option value="slow">On, wait 5 s</option>
               <option value="slower">On, wait 15 s</option><option value="slowest">On, wait 30 s</option>
               <option value="off">Off (address only)</option>
+              <option value="quiet">Quiet: no search or *IDN?, instrument at this address</option>
             </select>
           </label>
+          <label id="quiet-row" hidden>Quiet: instrument's GPIB address <input id="quiet-addr" type="number" min="1" max="30" /></label>
           <label>USB serial string
             <select name="idstring"><option value="normal">Full</option><option value="short">Short (20 characters)</option></select>
           </label>

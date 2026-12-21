@@ -133,3 +133,16 @@ export class PrologixClient {
     });
   }
 }
+
+/** ++autoid's reply as the form shows it: "quiet 7" is mode quiet with address 7. */
+export function autoidView(reply: string): { mode: string; addr: string } {
+  const m = /^quiet\s+(\d+)$/.exec(reply.trim());
+  return m ? { mode: 'quiet', addr: m[1] } : { mode: reply.trim(), addr: '' };
+}
+
+/** The ++autoid argument for a mode; Quiet needs an address 1-30, else null (nothing to send yet). */
+export function autoidArg(mode: string, addr: string): string | null {
+  if (mode !== 'quiet') return mode;
+  const n = Number(addr.trim());
+  return /^\d+$/.test(addr.trim()) && n >= 1 && n <= 30 ? `quiet ${n}` : null;
+}

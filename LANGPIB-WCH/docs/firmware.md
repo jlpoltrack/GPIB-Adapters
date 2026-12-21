@@ -196,14 +196,17 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
 - **Web page** (gpib-core `http.c`, TCP 80, three connections, a new one replaces the oldest):
   - `/`: the instrument (GPIB address, `*IDN?`, VISA strings), the network (address, mask, gateway, MAC), serial and
     firmware, a link to `/bus`, and a form for the settings (`POST /net`, the same `net` command, plus the start-up
-    instrument ID query: on, off, after 5, 15 or 30 s, or Quiet with the instrument's address, as `++autoid`; invalid
+    instrument ID query: on, off, after 5, 15 or 30 s, or Quiet with the instrument's address (no search, `*IDN?`
+    or REN pulse; the power-up IFC remains), as `++autoid`; invalid
     values are refused with a message, nothing changes), and the firmware update form (`POST /update`, below; a password field only once one is set). While the
     instrument search runs, "Searching for an instrument" in place of the instrument and VISA strings.
   - `/bus` (gpib-core `webbus.c`): scan addresses 1-30 for listeners, optionally asking each `*IDN?`, and send one
     command to an address (Write, or Query, which reads the reply: up to 512 bytes, to LF or EOI). The jobs run as
-    their own bus owner while the main loop goes on; one action at a time for the whole server. Refused while the
-    instrument search runs; a job still waiting after 5 s behind another client's bus hold (an open message, a VXI-11
-    lock) gives up as "busy". No authentication, like ports 1234 and 5025.
+    their own bus owner while the main loop goes on; one action at a time for the whole server, given up if its
+    connection closes. A query keeps the bus from its write to its read. Refused while the instrument search runs; a
+    job still waiting after 5 s behind another client's open message gives up as "busy". VXI-11 device locks are not
+    seen (they live in the VXI-11 server), so don't use the page on an instrument another program is using. No
+    authentication, like ports 1234 and 5025; pages carry `X-Frame-Options: DENY`.
   - `/lxi/identification`: the LXI identification XML (schema 1.0; while searching, no instrument and no address strings), for Keysight Connection Expert, NI MAX and the
     like. It validates against the LXI Consortium's XSD. `LXIVersion` says 1.6, but the adapter isn't LXI-certified
     and doesn't do the rest of LXI (LAN reset button, LCI, IPv6).

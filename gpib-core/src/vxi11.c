@@ -1090,10 +1090,9 @@ static void job_done(vxi_conn_t *c)
 	if (c->proc != DEVICE_READSTB) {
 		s_bus = NULL;
 		board_led_busy(false);
-		/* SDC, GET, GTL and REN send no UNT: an interface link's raw addressing survives them, and so does its hold */
+		/* a device link's sequences start with MTA (SEND SETUP), so none leaves an interface link's raw addressing */
 		link_t *was = s_holder;
-		bool keep = was && was->intf && !c->link->intf && gpib_raw_addressed();
-		s_holder = !gpib_holds_bus(GPIB_OWNER_VXI) ? NULL : keep ? was : c->link;
+		s_holder = !gpib_holds_bus(GPIB_OWNER_VXI) ? NULL : c->link;
 		if (s_holder && c->link->intf && !gpib_raw_addressed()) { /* docmd ATN: a device link's message is still open */
 			s_holder = was;
 			if (!was) /* its link went meanwhile */

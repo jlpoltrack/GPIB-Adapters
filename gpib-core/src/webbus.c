@@ -40,10 +40,13 @@ static void submit(uint8_t op, uint8_t addr, uint8_t flags, uint8_t *buf, uint16
 		s_job.status = GPIB_ABORTED; /* can't happen: one job at a time */
 }
 
-static void write_to(uint8_t addr, const char *s, uint16_t len)
+/* a query's write keeps the bus (no END) so no other front end's job comes between it and the read */
+static void write_to(uint8_t addr, const char *s, uint16_t len, bool then_read)
 {
 	s_state = S_WRITE;
-	submit(GPIB_OP_WRITE, addr, GPIB_EOI | GPIB_END | GPIB_BYTE_TMO, (uint8_t *)(uintptr_t)s, len, WRITE_TMO_MS);
+	gpib_ren(true); /* as the other front ends: a VXI-11 client may have left it false */
+	submit(GPIB_OP_WRITE, addr, (uint8_t)(GPIB_EOI | GPIB_BYTE_TMO | (then_read ? 0 : GPIB_END)),
+	       (uint8_t *)(uintptr_t)s, len, WRITE_TMO_MS);
 }
 
 /* the scan's next instrument to ask *IDN?, or the end of the scan */
@@ -54,7 +57,7 @@ static void next_idn(void)
 		s_state = S_IDLE;
 		return;
 	}
-	write_to(s_res.dev[s_dev].addr, idn, sizeof(idn) - 1);
+	write_to(s_res.dev[s_dev].addr, idn, sizeof(idn) - 1, true);
 }
 
 bool webbus_scan(bool idn)
@@ -98,7 +101,7 @@ bool webbus_send(uint8_t addr, const char *cmd, bool read)
 		return true;
 	}
 	s_res.cmd[n++] = '\n';
-	write_to(addr, s_res.cmd, n);
+	write_to(addr, s_res.cmd, n, read);
 	return true;
 }
 
@@ -157,7 +160,12 @@ bool webbus_run(void)
 			       s_res.scan ? IDN_TMO_MS : READ_TMO_MS);
 		} else if (s_res.scan) {
 			s_res.dev[s_dev++].status = wb_status(st);
-			next_idn();
+			if (s_held) { /* every other one would wait as long */
+				s_res.status = WB_BUSY;
+				s_state = S_IDLE;
+			} else {
+				next_idn();
+			}
 		} else {
 			s_res.status = wb_status(st);
 			s_state = S_IDLE;

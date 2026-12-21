@@ -235,6 +235,8 @@ void sockets_lwip_web_task(void)
 	for (int i = 0; i < SOCKETS_HTTP_CONNS; i++)
 		if (s_http_port[i].pcb)
 			http_run(&s_http[i]);
+		else
+			http_release(&s_http[i]); /* else a bus action of a closed connection would never end */
 }
 
 void sockets_lwip_init(void)

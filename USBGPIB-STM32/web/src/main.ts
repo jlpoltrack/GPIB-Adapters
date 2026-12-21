@@ -1,5 +1,5 @@
 import './style.css';
-import { PrologixClient } from './prologix';
+import { autoidArg, autoidView, PrologixClient } from './prologix';
 import { APP_FILTER, BOOT_FILTER, detach, flash } from './dfu';
 import { BUILDS_URL, buildLabel, parseBuilds, type Build } from './builds';
 import { BOARDS, identify, prepareImage, type Board, type Prepared } from './adapters';
@@ -152,14 +152,24 @@ async function loadSettings(): Promise<void> {
         const v = await c.query(el.name);
         if (v === null) continue;
         if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = v === '1';
+        else if (el.name === 'autoid') showAutoid(v);
         else el.value = v;
       }
     }
   });
 }
 
+/* ++autoid answers "quiet N" in Quiet mode: the select shows the mode, the address field N */
+function showAutoid(reply: string): void {
+  const { mode, addr } = autoidView(reply);
+  field(adapterForm(), 'autoid').value = mode;
+  if (addr) $<HTMLInputElement>('quiet-addr').value = addr;
+  $('quiet-row').hidden = mode !== 'quiet';
+}
+
 async function saveField(ev: Event): Promise<void> {
   const el = ev.target as HTMLInputElement | HTMLSelectElement;
+  if (client && (el.name === 'autoid' || el.id === 'quiet-addr')) return saveAutoid();
   if (!client || !el.name) return;
   const value = el instanceof HTMLInputElement && el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value.trim();
   if (value === '') return;
@@ -169,6 +179,18 @@ async function saveField(ev: Event): Promise<void> {
   if (now === null) return;
   if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = now === '1';
   else el.value = now;
+}
+
+async function saveAutoid(): Promise<void> {
+  if (!client) return;
+  const mode = field(adapterForm(), 'autoid').value;
+  $('quiet-row').hidden = mode !== 'quiet';
+  const arg = autoidArg(mode, $<HTMLInputElement>('quiet-addr').value);
+  if (arg === null) return; // Quiet waits for its address
+  await client.command(`autoid ${arg}`);
+  const c = client;
+  const now = await quietly(() => c.query('autoid'));
+  if (now !== null) showAutoid(now);
 }
 
 /* --- bus ---------------------------------------------------------------------------------------------- */
