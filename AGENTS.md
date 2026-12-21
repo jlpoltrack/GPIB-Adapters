@@ -167,3 +167,13 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
 - **Web flasher: keep firmware update (WebUSB) and the serial tools (Web Serial) on separate tabs, with Connect only on
   the Instrument tab.** Reason: a board in DFU has no serial port, so the old header's Connect showed the owner an empty
   list that looked like missing LANGPIB-WCH support (2026-12-13).
+- **gpib-core HTTP: anything a connection owns beyond its request (an upload, a `/bus` action) is given up by
+  `http_release()`, which the socket layer calls for every slot without a connection.** Reason: lwIP's slots run
+  `http_run()` only while connected and reset only at the next accept, so a closed tab left a bus action running
+  for good, holding the bus from every front end (pre-release review, 2026-12-21).
+- **gpib-core Quiet start-up (`AUTOID_QUIET`) keeps its address in `settings.gpib_addr` and clears the ID cache;
+  the `!autoid quiet` command is parsed ahead of the generated `miniparser` table (`word_command()`).** Reason: no
+  settings record change (older firmware reads value 5 as "on"), and the parser table's generator isn't in the repo
+  (2026-12-21).
+- **gpib-core: `tools/web_screenshots.sh` regenerates `LANGPIB-WCH/docs/web/` from the host server (`vxi11_host -b`:
+  instruments at 5, 6 and 14); rerun it when the page changes.** Reason: the README shows them (2026-12-21).
