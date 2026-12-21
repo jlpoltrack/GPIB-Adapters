@@ -97,7 +97,7 @@ static void trace_job(const gpib_job_t *j)
 	_Static_assert(sizeof(op) / sizeof(op[0]) == GPIB_OP_ATN + 1, "a name for every op");
 	static const char *const owner[] = {
 		[GPIB_OWNER_TMC] = "TMC", [GPIB_OWNER_CDC] = "CDC", [GPIB_OWNER_VXI] = "VXI", [GPIB_OWNER_RAW] = "RAW",
-		[GPIB_OWNER_PX_NET] = "PXN", [GPIB_OWNER_PRIO] = "PRI", [GPIB_OWNER_BUS] = "BUS",
+		[GPIB_OWNER_PX_NET] = "PXN", [GPIB_OWNER_WEB] = "WEB", [GPIB_OWNER_PRIO] = "PRI", [GPIB_OWNER_BUS] = "BUS",
 	};
 	_Static_assert(sizeof(owner) / sizeof(owner[0]) == GPIB_OWNER_CODES, "a name for every owner code");
 	static const char *const status[] = { "ok", "pending", "TIMEOUT", "aborted", "NO LISTENER" };

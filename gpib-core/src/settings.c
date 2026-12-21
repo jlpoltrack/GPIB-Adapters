@@ -183,6 +183,24 @@ void settings_flush(void)
 	}
 }
 
+bool settings_quiet(uint8_t addr)
+{
+	if ((addr < 1) || (addr > 30))
+		return false;
+	if ((settings.autoid != AUTOID_QUIET) || (settings.gpib_addr != addr)) {
+		settings.autoid = AUTOID_QUIET;
+		settings.gpib_addr = addr;
+		memset(settings.id, 0, sizeof(settings.id)); /* the cache would name another instrument once auto-ID is back */
+		settings_changed();
+	}
+	return true;
+}
+
+bool settings_quiet_addr_ok(void)
+{
+	return (settings.gpib_addr >= 1) && (settings.gpib_addr <= 30);
+}
+
 void settings_task(void)
 {
 	uint32_t now = board_millis();

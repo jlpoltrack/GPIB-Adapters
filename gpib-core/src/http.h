@@ -2,7 +2,8 @@
 #define HTTP_H_
 
 /* A small HTTP server on a port_t, one connection each: the adapter's page ("/"), the LXI identification document
- * ("/lxi/identification", LXI Identification schema 1.0), the network settings form (POST /net, via netcfg) and,
+ * ("/lxi/identification", LXI Identification schema 1.0), the network settings form (POST /net, via netcfg), the bus
+ * tools ("/bus": scan, write, query, via webbus) and,
  * where the board supports it, a firmware upload (POST /update, X-Update-Password: netcfg's password, if set).
  * A POST from a browser must come from the adapter's own page: an Origin or Host that isn't the adapter gets 403
  * (another site's script, DNS rebinding); clients without them (curl) are unaffected.
@@ -16,7 +17,7 @@
 #define HTTP_PORT     80
 #define HTTP_LINE_MAX 128 /* request line; header lines are only scanned for Content-Length, the password, Host, Origin */
 #define HTTP_HOST_MAX 48  /* Host / Origin kept for the same-site check on POST */
-#define HTTP_BODY_MAX 256 /* the settings form; an upload is streamed to the board instead */
+#define HTTP_BODY_MAX 640 /* the settings and bus forms (a 200-character command, encoded: ~625); an upload is streamed instead */
 
 typedef struct {
 	const port_t *port;
@@ -40,6 +41,7 @@ void board_update_done(void);                            /* the reply is queued:
 
 void        http_init(http_t *h, const port_t *port);
 void        http_reset(http_t *h); /* a new connection */
+void        http_release(http_t *h); /* its connection closed: gives up its upload or bus action (each main-loop pass) */
 void        http_run(http_t *h);   /* from the main loop */
 const char *http_firmware(void);   /* "1.2.3" from APP_USB_BCD, or APP_FW_VERSION */
 

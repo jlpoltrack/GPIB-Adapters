@@ -283,6 +283,13 @@ static void test_misc(void)
 	run();
 	assert(out_is(APP_PROLOGIX_VERSION "\r\n1\r\n1\r\nslow\r\nshort\r\n"));
 	assert(settings.autoid == AUTOID_SLOW && settings.idstring_short);
+	send("++autoid quiet 17\n++autoid\n++autoid quiet 0\n++autoid quiet\n++autoid\n++autoid quiet x\n");
+	run();
+	assert(out_is("quiet 17\r\nquiet needs an address 1-30\r\nquiet 5\r\nquiet needs an address 1-30\r\n"));
+	assert(settings.autoid == AUTOID_QUIET && settings.gpib_addr == 5); /* default: ++addr's */
+	send("++autoid on\n");
+	run();
+	assert(settings.autoid == AUTOID_ON);
 	if (!setjmp(s_noreturn)) {
 		send("++rst\n");
 		run();

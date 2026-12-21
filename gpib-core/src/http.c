@@ -3,29 +3,34 @@
 #include "netcfg.h"
 #include "settings.h"
 #include "instr.h"
+#include "webbus.h"
 #include "board.h"
 #include "app_config.h"
 
-enum { ST_LINE, ST_HEADERS, ST_BODY, ST_UPLOAD, ST_DRAIN, ST_SEND, ST_DONE };
+enum { ST_LINE, ST_HEADERS, ST_BODY, ST_UPLOAD, ST_DRAIN, ST_BUS, ST_SEND, ST_DONE }; /* ST_BUS: waits for webbus */
 enum { M_GET, M_HEAD, M_POST, M_OTHER };
-enum { PG_HOME, PG_IDENT, PG_NOT_FOUND, PG_BAD, PG_METHOD, PG_TOO_LARGE, PG_FORBIDDEN, PG_UPDATE };
-enum { MSG_NONE, MSG_SAVED, MSG_BAD_ADDR, MSG_BAD_NAME, MSG_BAD_VXI, MSG_BAD_AUTOID };
+enum { PG_HOME, PG_IDENT, PG_BUS, PG_NOT_FOUND, PG_BAD, PG_METHOD, PG_TOO_LARGE, PG_FORBIDDEN, PG_UPDATE };
+enum { MSG_NONE, MSG_SAVED, MSG_BAD_ADDR, MSG_BAD_NAME, MSG_BAD_VXI, MSG_BAD_AUTOID, MSG_BAD_QUIET };
+enum { BUS_FORM, BUS_DONE, BUS_BUSY, BUS_BAD_ADDR, BUS_NO_CMD, BUS_BAD }; /* h->msg of the /bus page */
 
 /* settings.autoid's values as the form's <select> names them */
 static const char *const s_autoid[] = {
 	[AUTOID_ON] = "on", [AUTOID_OFF] = "off", [AUTOID_SLOW] = "slow", [AUTOID_SLOWER] = "slower",
-	[AUTOID_SLOWEST] = "slowest",
+	[AUTOID_SLOWEST] = "slowest", [AUTOID_QUIET] = "quiet",
 };
 static const char *const s_autoid_text[] = {
 	[AUTOID_ON] = "Ask *IDN? (then ID?)", [AUTOID_OFF] = "Off: name it by its GPIB address",
 	[AUTOID_SLOW] = "Ask after 5 s", [AUTOID_SLOWER] = "Ask after 15 s", [AUTOID_SLOWEST] = "Ask after 30 s",
+	[AUTOID_QUIET] = "Quiet: no search or *IDN?, instrument at the address below",
 };
+_Static_assert(sizeof(s_autoid) / sizeof(s_autoid[0]) == AUTOID_MODES, "a form value for every auto-ID mode");
 enum { UPD_STAGED, UPD_PW, UPD_WAIT, UPD_LENGTH, UPD_TOO_LARGE, UPD_IMAGE, UPD_FLASH, UPD_SUPERSEDED };
 
 #define PW_WAIT_MS 1000u      /* after a wrong password, every attempt is refused for this long */
 #define DRAIN_MAX  (1u << 20) /* a refused upload is read and dropped up to this, so the client sees the reply */
 
 static const http_t *s_upd_owner; /* the connection whose upload the board is taking */
+static const http_t *s_bus_owner; /* the connection whose bus action runs or whose result is being sent */
 static bool          s_pw_failed;
 static uint32_t      s_pw_failed_at;
 
@@ -230,8 +235,9 @@ static const char s_style[] =
 	"table{border-collapse:collapse;width:100%}td{padding:.3em .4em;border-top:1px solid var(--line);"
 	"vertical-align:top;overflow-wrap:anywhere}\n"
 	"td:first-child{width:9.5em;color:var(--mute)}code{font-size:.92em}input{font:inherit;padding:.15em .35em;"
-	"width:13em;max-width:100%}\n"
-	"input[type=radio]{width:auto}button{font:inherit;padding:.3em 1.2em}.msg{padding:.5em .8em;margin-top:1em;"
+	"width:13em;max-width:100%;box-sizing:border-box}\n"
+	"input[type=radio],input[type=checkbox]{width:auto}input.n{width:4em}pre{margin:0;white-space:pre-wrap;"
+	"overflow-wrap:anywhere}button{font:inherit;padding:.3em 1.2em}.msg{padding:.5em .8em;margin-top:1em;"
 	"border-radius:6px}\n"
 	".ok{background:var(--ok)}.bad{background:var(--bad)}\n"
 	"@media(max-width:36em){td:first-child{width:6.5em}code{word-break:break-all}}\n"
@@ -257,12 +263,9 @@ static void update_form(out_t *o)
 	        "catch(x){s.textContent='Failed: '+x}};</script>\n");
 }
 
-static void page_home(out_t *o, const http_t *h, const info_t *in)
+/* doctype to the subtitle under the heading */
+static void page_start(out_t *o, const info_t *in)
 {
-	const char *id = instr_id();
-	const char *ipaddr = NULL;
-	char ipbuf[16];
-
 	outs(o, "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
 	        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>");
 	esc(o, in->st.hostname[0] ? in->st.hostname : APP_USB_PRODUCT);
@@ -275,6 +278,15 @@ static void page_home(out_t *o, const http_t *h, const info_t *in)
 		outs(o, ".local");
 	}
 	outs(o, "</div>\n");
+}
+
+static void page_home(out_t *o, const http_t *h, const info_t *in)
+{
+	const char *id = instr_id();
+	const char *ipaddr = NULL;
+	char ipbuf[16];
+
+	page_start(o, in);
 	if (h->msg == MSG_SAVED)
 		outs(o, "<div class=\"msg ok\">Saved. The new settings apply at the next reset.</div>\n");
 	else if (h->msg == MSG_BAD_ADDR)
@@ -286,6 +298,8 @@ static void page_home(out_t *o, const http_t *h, const info_t *in)
 		        "digits.</div>\n");
 	else if (h->msg == MSG_BAD_AUTOID)
 		outs(o, "<div class=\"msg bad\">Not saved: unknown instrument ID choice.</div>\n");
+	else if (h->msg == MSG_BAD_QUIET)
+		outs(o, "<div class=\"msg bad\">Not saved: Quiet needs the instrument's GPIB address, 1-30.</div>\n");
 
 	if (in->net) { /* the address as text, for the VISA strings */
 		ip_text(in->st.ip, ipbuf);
@@ -320,6 +334,8 @@ static void page_home(out_t *o, const http_t *h, const info_t *in)
 			visa(o, ipaddr, "::5025::SOCKET", "raw SCPI");
 			outs(o, "Prologix on TCP port 1234</td></tr>\n");
 		}
+		row(o, "Bus");
+		outs(o, "<a href=\"/bus\">scan, send commands</a></td></tr>\n");
 	}
 	outs(o, "</table>\n");
 
@@ -357,7 +373,7 @@ static void page_home(out_t *o, const http_t *h, const info_t *in)
 	outs(o, "<a href=\"/lxi/identification\">identification</a></td></tr>\n</table>\n");
 
 	bool fixed = settings.net_mode == NET_MODE_STATIC;
-	outs(o, "<h2>Network settings</h2>\n<form method=\"post\" action=\"/net\"><table>\n");
+	outs(o, "<h2>Settings</h2>\n<form method=\"post\" action=\"/net\"><table>\n");
 	row(o, "Address");
 	outs(o, "<label><input type=\"radio\" name=\"mode\" value=\"dhcp\"");
 	outs(o, fixed ? "" : " checked");
@@ -384,12 +400,116 @@ static void page_home(out_t *o, const http_t *h, const info_t *in)
 		outs(o, s_autoid_text[i]);
 		outs(o, "</option>");
 	}
-	outs(o, "</select></td></tr>\n</table>\n"
+	outs(o, "</select></td></tr>\n");
+	row(o, "Quiet address");
+	outs(o, "<input name=\"qaddr\" class=\"n\" inputmode=\"numeric\" value=\"");
+	if ((settings.autoid == AUTOID_QUIET) && settings_quiet_addr_ok())
+		out_u(o, settings.gpib_addr);
+	outs(o, "\"> <span class=\"sub\">GPIB address 1-30; only for Quiet, which skips the search for the "
+	        "instrument, *IDN? and the REN pulse (only the power-up IFC remains)</span></td></tr>\n</table>\n"
 	        "<p><button>Save</button> <span class=\"sub\">Applies at the next reset: power, <code>++rst</code> or "
 	        "<code>!reset</code>.</span></p></form>\n");
 	if (board_update_supported())
 		update_form(o);
 	outs(o, "</body></html>\n");
+}
+
+static const char *const s_wb_text[] = {
+	[WB_OK] = "", [WB_NOT_READY] = "The adapter is still looking for its instrument: try again in a moment.",
+	[WB_BUSY] = "The bus is busy: another client holds it. Try again.", [WB_NO_LISTENER] = "No instrument listens there.",
+	[WB_TIMEOUT] = "Timed out.", [WB_FAILED] = "Failed.",
+};
+
+static void bus_result(out_t *o)
+{
+	const webbus_result_t *r = webbus_result();
+	if (r->status != WB_OK) {
+		outs(o, "<div class=\"msg bad\">");
+		outs(o, s_wb_text[r->status]);
+		outs(o, "</div>\n");
+		return;
+	}
+	if (r->scan) {
+		outs(o, "<h2>Found</h2><table>\n");
+		if (!r->ndev)
+			outs(o, "<tr><td colspan=\"2\" class=\"sub\">No instrument listens at 1-30.</td></tr>\n");
+		for (uint8_t i = 0; i < r->ndev; i++) {
+			outs(o, "<tr><td>GPIB ");
+			out_u(o, r->dev[i].addr);
+			outs(o, "</td><td>");
+			if (!r->idn)
+				outs(o, "<span class=\"sub\">listens</span>");
+			else if ((r->dev[i].status == WB_OK) && r->dev[i].id[0])
+				esc(o, r->dev[i].id);
+			else
+				outs(o, "<span class=\"sub\">no answer to *IDN?</span>");
+			outs(o, "</td></tr>\n");
+		}
+		outs(o, "</table>\n");
+		return;
+	}
+	outs(o, "<h2>Result</h2><table>\n");
+	row(o, "Sent");
+	outs(o, "<code>");
+	esc(o, r->cmd);
+	outs(o, "</code> to GPIB ");
+	out_u(o, r->addr);
+	outs(o, "</td></tr>\n");
+	if (r->read) {
+		row(o, "Reply");
+		if (r->reply_len) {
+			outs(o, "<pre>");
+			esc(o, r->reply);
+			outs(o, "</pre><span class=\"sub\">");
+			out_u(o, r->reply_len);
+			outs(o, " bytes</span>");
+		} else {
+			outs(o, "<span class=\"sub\">none</span>");
+		}
+		outs(o, "</td></tr>\n");
+	}
+	outs(o, "</table>\n");
+}
+
+static void page_bus(out_t *o, const http_t *h, const info_t *in)
+{
+	static const char *const msg[] = {
+		[BUS_BUSY] = "Another bus action from this page is running: try again.",
+		[BUS_BAD_ADDR] = "The GPIB address is 0-30.", [BUS_NO_CMD] = "Type a command to send.",
+		[BUS_BAD] = "Unknown action.",
+	};
+	const webbus_result_t *r = webbus_result();
+	bool mine = (h->msg == BUS_DONE) && (s_bus_owner == h);
+
+	page_start(o, in);
+	outs(o, "<p><a href=\"/\">&larr; adapter</a></p>\n");
+	if (h->msg > BUS_DONE) {
+		outs(o, "<div class=\"msg bad\">");
+		outs(o, msg[h->msg]);
+		outs(o, "</div>\n");
+	}
+	if (mine)
+		bus_result(o);
+
+	outs(o, "<h2>Scan the bus</h2>\n<form method=\"post\" action=\"/bus\"><p><label><input type=\"checkbox\" "
+	        "name=\"idn\" value=\"1\"");
+	outs(o, (mine && r->scan && r->idn) ? " checked" : "");
+	outs(o, "> also ask each one *IDN?</label> <span class=\"sub\">(some older instruments don't understand it)"
+	        "</span></p><p><button name=\"do\" value=\"scan\">Scan</button> <span class=\"sub\">Addresses 1-30 "
+	        "that listen</span></p></form>\n");
+
+	outs(o, "<h2>Send a command</h2>\n<form method=\"post\" action=\"/bus\"><table>\n");
+	row(o, "GPIB address");
+	outs(o, "<input name=\"addr\" class=\"n\" inputmode=\"numeric\" value=\"");
+	out_u(o, (mine && !r->scan) ? r->addr : gpib_addr);
+	outs(o, "\"></td></tr>\n");
+	row(o, "Command");
+	outs(o, "<input name=\"cmd\" maxlength=\"200\" style=\"width:100%\" placeholder=\"*IDN?\" value=\"");
+	if (mine && !r->scan)
+		esc(o, r->cmd);
+	outs(o, "\"></td></tr>\n</table>\n<p><button name=\"do\" value=\"query\">Query</button> "
+	        "<button name=\"do\" value=\"write\">Write</button> <span class=\"sub\">Sent with LF and EOI; "
+	        "Query then reads the reply</span></p></form>\n</body></html>\n");
 }
 
 static void page_ident(out_t *o, const info_t *in)
@@ -479,6 +599,9 @@ static void body(out_t *o, const http_t *h, const info_t *in)
 	case PG_IDENT:
 		page_ident(o, in);
 		break;
+	case PG_BUS:
+		page_bus(o, h, in);
+		break;
 	case PG_NOT_FOUND:
 		outs(o, "not found\n");
 		break;
@@ -499,17 +622,17 @@ static void body(out_t *o, const http_t *h, const info_t *in)
 
 static void response(out_t *o, const http_t *h, const info_t *in)
 {
-	static const char *const status[] = { "200 OK", "200 OK", "404 Not Found", "400 Bad Request",
+	static const char *const status[] = { "200 OK", "200 OK", "200 OK", "404 Not Found", "400 Bad Request",
 	                                      "405 Method Not Allowed", "413 Content Too Large", "403 Forbidden" };
 	outs(o, "HTTP/1.1 ");
 	outs(o, (h->page == PG_UPDATE) ? s_upd[h->msg].status : status[h->page]);
 	outs(o, "\r\nContent-Type: ");
-	outs(o, (h->page == PG_HOME) ? "text/html" : (h->page == PG_IDENT) ? "text/xml" : "text/plain");
+	outs(o, ((h->page == PG_HOME) || (h->page == PG_BUS)) ? "text/html" : (h->page == PG_IDENT) ? "text/xml" : "text/plain");
 	outs(o, "; charset=utf-8\r\nContent-Length: ");
 	out_u(o, h->body_size);
 	if (h->page == PG_METHOD)
 		outs(o, "\r\nAllow: GET, HEAD, POST");
-	outs(o, "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+	outs(o, "\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n"); /* no framed POSTs */
 	if (h->method != M_HEAD)
 		body(o, h, in);
 }
@@ -557,11 +680,21 @@ static void trim(char *s)
 	memmove(s, &s[i], n - i + 1);
 }
 
+/* a decimal number up to 999 (leading zeros allowed), else -1 */
+static int number(const char *s)
+{
+	int v = 0, n = 0;
+	for (; (*s >= '0') && (*s <= '9') && (v <= 999); s++, n++)
+		v = v * 10 + (*s - '0');
+	return (n && !*s && (v <= 999)) ? v : -1;
+}
+
 static uint8_t apply_form(const char *b)
 {
 	char mode[8] = "", ip[16] = "", mask[16] = "", gw[16] = "", name[NETCFG_NAME_MAX + 2] = "";
-	char vxi[NETCFG_VXI_MAX + 2] = "", autoid[8] = "";
+	char vxi[NETCFG_VXI_MAX + 2] = "", autoid[8] = "", qaddr[12] = ""; /* longer than a number: refused, not cut */
 	uint8_t a[4], m[4];
+	int quiet = -1;
 	bool has_name = form_get(b, "name", name, sizeof(name));
 	bool has_vxi = form_get(b, "vxi", vxi, sizeof(vxi));
 	int id_mode = -1;
@@ -585,6 +718,12 @@ static uint8_t apply_form(const char *b)
 				id_mode = (int)i;
 		if (id_mode < 0)
 			return MSG_BAD_AUTOID; /* not one of the form's own choices */
+	}
+	if (id_mode == AUTOID_QUIET) {
+		form_get(b, "qaddr", qaddr, sizeof(qaddr));
+		trim(qaddr);
+		if (((quiet = number(qaddr)) < 1) || (quiet > 30))
+			return MSG_BAD_QUIET;
 	}
 	if (!strcmp(mode, "static")) {
 		char *argv[5] = { "net", "static", ip, mask, gw };
@@ -611,7 +750,10 @@ static uint8_t apply_form(const char *b)
 		char r[4];
 		netcfg_command(3, argv, r, sizeof(r), false);
 	}
-	if ((id_mode >= 0) && (settings.autoid != (uint8_t)id_mode)) {
+	if (quiet > 0) {
+		settings_quiet((uint8_t)quiet);
+		settings_flush();
+	} else if ((id_mode >= 0) && (settings.autoid != (uint8_t)id_mode)) {
 		settings.autoid = (uint8_t)id_mode;
 		settings_changed();
 		settings_flush();
@@ -619,12 +761,53 @@ static uint8_t apply_form(const char *b)
 	return MSG_SAVED;
 }
 
+/* the /bus form: starts a scan or a write/query (the page then waits in ST_BUS), or says why not */
+static uint8_t apply_bus(http_t *h, const char *b)
+{
+	char act[8] = "", qaddr[12] = "", cmd[WEBBUS_CMD_MAX + 2] = "";
+	form_get(b, "do", act, sizeof(act));
+	bool scan = !strcmp(act, "scan"), query = !strcmp(act, "query"), write = !strcmp(act, "write");
+	if (!scan && !query && !write)
+		return BUS_BAD;
+	if (s_bus_owner && (s_bus_owner != h))
+		return BUS_BUSY;
+	if (scan) {
+		char idn[4] = "";
+		form_get(b, "idn", idn, sizeof(idn));
+		if (!webbus_scan(idn[0] != '\0'))
+			return BUS_BUSY;
+	} else {
+		form_get(b, "addr", qaddr, sizeof(qaddr));
+		form_get(b, "cmd", cmd, sizeof(cmd));
+		trim(qaddr);
+		int a = number(qaddr);
+		if ((a < 0) || (a > 30))
+			return BUS_BAD_ADDR;
+		if (!cmd[0])
+			return BUS_NO_CMD;
+		if (!webbus_send((uint8_t)a, cmd, query))
+			return BUS_BUSY;
+	}
+	s_bus_owner = h;
+	h->state = ST_BUS;
+	return BUS_DONE;
+}
+
 /* --- request --------------------------------------------------------------------------------------------------- */
 
-void http_init(http_t *h, const port_t *port)
+void http_release(http_t *h)
 {
 	if (s_upd_owner == h) /* the connection went: its upload is abandoned */
 		s_upd_owner = NULL;
+	if (s_bus_owner == h) { /* ... and its bus action */
+		webbus_cancel();
+		s_bus_owner = NULL;
+	}
+}
+
+void http_init(http_t *h, const port_t *port)
+{
+	http_release(h);
 	memset(h, 0, sizeof(*h));
 	h->port = port;
 }
@@ -666,13 +849,14 @@ static void request_line(http_t *h)
 	bool home = !strcmp(path, "/") || !strcmp(path, "/index.html");
 	bool ident = !strcmp(path, "/lxi/identification") || !strcmp(path, "/lxi/identification/");
 	bool net = !strcmp(path, "/net");
+	bool bus = !strcmp(path, "/bus");
 	bool upd = !strcmp(path, "/update") && board_update_supported();
 	if (h->method == M_OTHER)
 		h->page = PG_METHOD;
 	else if (h->method == M_POST)
-		h->page = net ? PG_HOME : upd ? PG_UPDATE : (home || ident) ? PG_METHOD : PG_NOT_FOUND;
+		h->page = net ? PG_HOME : bus ? PG_BUS : upd ? PG_UPDATE : (home || ident) ? PG_METHOD : PG_NOT_FOUND;
 	else
-		h->page = home ? PG_HOME : ident ? PG_IDENT : (net || upd) ? PG_METHOD : PG_NOT_FOUND;
+		h->page = home ? PG_HOME : ident ? PG_IDENT : bus ? PG_BUS : (net || upd) ? PG_METHOD : PG_NOT_FOUND;
 }
 
 static uint8_t upd_msg(int r)
@@ -795,13 +979,13 @@ static void header_line(http_t *h)
 			h->state = (h->has_len && h->left && (h->left <= DRAIN_MAX)) ? ST_DRAIN : ST_SEND;
 			return;
 		}
-		if ((h->method == M_POST) && (h->page == PG_HOME)) {
+		if ((h->method == M_POST) && ((h->page == PG_HOME) || (h->page == PG_BUS))) {
 			if (h->content_len > HTTP_BODY_MAX)
 				h->page = PG_TOO_LARGE;
 			else if (h->content_len)
 				h->state = ST_BODY;
 			else
-				h->msg = apply_form("");
+				h->msg = (h->page == PG_BUS) ? apply_bus(h, "") : apply_form("");
 		} else if (h->page == PG_UPDATE) {
 			update_start(h);
 		}
@@ -831,8 +1015,8 @@ static void take(http_t *h, char c)
 		h->body[h->body_len++] = c;
 		if (h->body_len >= h->content_len) {
 			h->body[h->body_len] = '\0';
-			h->msg = apply_form(h->body);
 			h->state = ST_SEND;
+			h->msg = (h->page == PG_BUS) ? apply_bus(h, h->body) : apply_form(h->body); /* apply_bus: may wait */
 		}
 		return;
 	}
@@ -858,12 +1042,14 @@ void http_run(http_t *h)
 	uint8_t buf[256];
 	uint32_t n;
 
-	while ((h->state < ST_SEND) && (n = h->port->read(h->port->ctx, buf, sizeof(buf))))
-		for (uint32_t i = 0; (i < n) && (h->state < ST_SEND);)
+	while ((h->state < ST_BUS) && (n = h->port->read(h->port->ctx, buf, sizeof(buf))))
+		for (uint32_t i = 0; (i < n) && (h->state < ST_BUS);)
 			if (h->state >= ST_UPLOAD)
 				i += update_body(h, &buf[i], n - i);
 			else
 				take(h, (char)buf[i++]);
+	if ((h->state == ST_BUS) && webbus_run())
+		h->state = ST_SEND;
 	if (h->state != ST_SEND)
 		return;
 
@@ -887,6 +1073,8 @@ void http_run(http_t *h)
 	}
 	if (h->sent >= h->total) {
 		h->state = ST_DONE;
+		if (s_bus_owner == h)
+			s_bus_owner = NULL;
 		if (h->port->close)
 			h->port->close(h->port->ctx);
 		if ((h->page == PG_UPDATE) && (h->msg == UPD_STAGED))

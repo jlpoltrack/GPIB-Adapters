@@ -170,6 +170,13 @@ bool instr_startup(void (*idle)(void))
 	board_led_mode(LED_ON);
 
 	uint8_t autoid = settings.autoid;
+	if ((autoid == AUTOID_QUIET) && settings_quiet_addr_ok()) { /* nothing more on the bus until a client asks */
+		gpib_addr = settings.gpib_addr;
+		set_internal_id(true);
+		goto ready;
+	}
+	if (autoid == AUTOID_QUIET)
+		autoid = AUTOID_OFF; /* no valid address: find it, but still don't ask */
 	if ((autoid >= AUTOID_SLOW) && (autoid <= AUTOID_SLOWEST)) /* slow instruments: wait before asking *IDN? */
 		wait_ms((autoid == AUTOID_SLOWEST) ? 30000u : (autoid == AUTOID_SLOWER) ? 15000u : 5000u, idle);
 
@@ -202,6 +209,7 @@ bool instr_startup(void (*idle)(void))
 		gpib_ren(true);
 	}
 
+ready:
 	/* Matlab does not allow resource strings longer than this */
 	if (settings.idstring_short && (strlen(s_id) > 20))
 		s_id[20] = '\0';
@@ -218,7 +226,7 @@ void set_internal_response(uint8_t *pdat, uint8_t len)
 }
 
 /* "net ...": netcfg.c, words split on spaces */
-static bool net_command(const uint8_t *cmd, uint16_t len, uint8_t *resp, uint8_t max)
+static bool word_command(const uint8_t *cmd, uint16_t len, uint8_t *resp, uint8_t max)
 {
 	char line[96], *argv[8];
 	int argc = 0;
@@ -236,13 +244,20 @@ static bool net_command(const uint8_t *cmd, uint16_t len, uint8_t *resp, uint8_t
 		while (*p && (*p != ' '))
 			p++;
 	}
+	if ((argc >= 2) && !strcmp(argv[0], "autoid") && !strcmp(argv[1], "quiet")) { /* not in the generated parser */
+		unsigned a = 0;
+		for (const char *d = (argc > 2) ? argv[2] : ""; (*d >= '0') && (*d <= '9') && (a < 100); d++)
+			a = a * 10u + (unsigned)(*d - '0');
+		settings_quiet((argc > 2) ? (uint8_t)((a < 100) ? a : 0) : gpib_addr);
+		return true;
+	}
 	if (!argc || strcmp(argv[0], "net"))
 		return false;
 	s_resp_len = (uint8_t)netcfg_command(argc, argv, (char *)resp, max, true); /* only USBTMC calls instr_command() */
 	return true;
 }
 
-/* Syntax: see miniparser.c, plus "net" (netcfg.h); the legacy form !XXYY sets auto-ID (XX = 00) or the read
+/* Syntax: see miniparser.c, plus "net" (netcfg.h) and "autoid quiet [address]" (default: the current one); the legacy form !XXYY sets auto-ID (XX = 00) or the read
  * termination (XX = 01) */
 uint8_t instr_command(const uint8_t *cmd, uint16_t len, uint8_t *resp, uint8_t max)
 {
@@ -252,7 +267,7 @@ uint8_t instr_command(const uint8_t *cmd, uint16_t len, uint8_t *resp, uint8_t m
 	s_resp_max = max;
 	s_resp_len = 0;
 
-	if (net_command(cmd, len, resp, max)) {
+	if (word_command(cmd, len, resp, max)) {
 		s_resp = NULL;
 		return s_resp_len;
 	}

@@ -115,6 +115,9 @@ struct vxi_conn {
 	uint8_t  ch;
 	uint8_t  intr;                /* intr_t: this core connection's interrupt channel (VXI-11 B.2.9) */
 	uint32_t peer;                /* the client's address (vxi_set_peer), 0 = unknown */
+	bool     linked;              /* core: a create_link succeeded, so the client knows the abort port */
+	bool     abort_used;          /* abort: cores come from its device_abort calls, no longer from the address */
+	uint32_t cores;               /* abort: bit per s_conns[] core connection it may serve; closed with the last */
 	/* record marking */
 	uint8_t  mark[4], nmark;
 	bool     frag_last;
@@ -153,6 +156,7 @@ static uint8_t     s_rr;
 static bool        s_hold;        /* vxi_hold_bus(): the board's instrument search still has the bus */
 static bool        s_srq;         /* the SRQ line at the last vxi_task() */
 static uint32_t    s_rqs;         /* gpib_rqs_count() at the last vxi_task() */
+static bool        s_srq_polled;  /* an SRQ already reported fell during a serial poll that hasn't ended yet */
 static bool        s_ren;         /* REN for our jobs: docmd REN control turns it off, device_remote on */
 static uint32_t    s_intr_xid;
 
@@ -171,7 +175,7 @@ static const char *proc_name(uint32_t proc)
 
 static const char *const s_chan[] = { [VXI_CH_PORTMAP] = "portmapper", [VXI_CH_CORE] = "core", [VXI_CH_ABORT] = "abort" };
 
-/* garbage on the stream: the shim closes the connection */
+/* garbage on the stream, or an abort channel without its core: the shim closes the connection */
 static void fail(vxi_conn_t *c, const char *why)
 {
 	if (!c->failed)
@@ -241,6 +245,7 @@ static void reply_result(vxi_conn_t *c, uint32_t err, uint32_t n, uint32_t reaso
 	xdr_put_u32(&o, err);
 	switch (c->proc) {
 	case CREATE_LINK: /* n: the link id */
+		c->linked |= !err;
 		xdr_put_u32(&o, n);
 		xdr_put_u32(&o, VXI_ABORT_PORT);
 		xdr_put_u32(&o, VXI_MAX_DATA);
@@ -688,10 +693,7 @@ void vxi_intr_result(vxi_conn_t *c, bool up)
 	c->intr = up ? INTR_UP : INTR_NONE;
 	if (c->stage == ST_WAIT_INTR)
 		reply_result(c, up ? ERR_NONE : ERR_NO_CHANNEL, 0, 0); /* B.6.82, B.6.83 */
-	if (up && gpib_srq()) /* links enabled before the channel existed, SRQ already true: as B.4.14 at enable */
-		for (unsigned i = 0; i < VXI_MAX_LINKS; i++)
-			if (s_links[i].used && s_links[i].srq_on && (s_links[i].conn == c))
-				send_srq(&s_links[i]);
+	/* no event here for an SRQ already true: VXI-11.2 B.4.15 allows only the edge and the enable */
 }
 
 static void enable_srq(vxi_conn_t *c, xdr_in_t *in)
@@ -715,17 +717,23 @@ static void enable_srq(vxi_conn_t *c, xdr_in_t *in)
 	memcpy(l->handle, h, n);
 	l->handle_len = (uint8_t)n;
 	reply_result(c, ERR_NONE, 0, 0);
-	if (on && !was_on && (c->intr == INTR_UP) && gpib_srq()) /* SRQ already true (VXI-11.2 B.4.14) */
+	/* SRQ already true (VXI-11.2 B.4.14); while s_srq is still false, srq_task() is about to report the edge */
+	if (on && !was_on && (c->intr == INTR_UP) && s_srq && gpib_srq())
 		send_srq(l);
 }
 
 /* on SRQ's FALSE to TRUE edge, every enabled link with a channel hears of it (VXI-11.2 B.4.13, B.4.15); also an edge
- * a serial poll cleared between two passes (USBTMC polls as soon as it sees SRQ): RQS found while we saw it FALSE */
+ * a serial poll cleared between two passes (USBTMC polls as soon as it sees SRQ): RQS found while we saw it FALSE,
+ * unless that poll is the one that cleared an SRQ already reported (a slow instrument drops SRQ passes before it ends) */
 static void srq_task(void)
 {
 	bool srq = gpib_srq();
 	uint32_t rqs = gpib_rqs_count();
-	bool missed = !s_srq && (rqs != s_rqs);
+	bool missed = !s_srq && ((rqs - s_rqs) > (s_srq_polled ? 1u : 0u));
+	if ((rqs != s_rqs) || !gpib_polling())
+		s_srq_polled = false;
+	if (s_srq && !srq && gpib_polling())
+		s_srq_polled = true;
 	s_rqs = rqs;
 	if ((srq && !s_srq) || missed)
 		for (unsigned i = 0; i < VXI_MAX_LINKS; i++) {
@@ -863,6 +871,8 @@ static void abort_call(vxi_conn_t *c, xdr_in_t *in)
 	trace_note("VXI #%u device_abort link %lu", num(c), (unsigned long)(l ? l->id : 0));
 	if (l) {
 		vxi_conn_t *t = l->conn;
+		c->cores = (c->abort_used ? c->cores : 0) | (1u << num(t));
+		c->abort_used = true;
 		if ((t->link == l) && (t->stage != ST_IDLE) && (t->proc != CREATE_LINK)) { /* create_link: not abortable */
 			t->aborted = true;
 			if (t->stage == ST_JOB)
@@ -1059,7 +1069,8 @@ static bool start_job(vxi_conn_t *c)
 		j->len = (uint16_t)((c->cmd == CMD_SEND) ? c->wlen : (c->cmd == CMD_ATN) ? (c->dval != 0) : 0);
 		break;
 	}
-	gpib_ren(s_ren);
+	if (c->proc != DEVICE_REMOTE) /* remote's job sets REN itself, after 100 ms false (IEEE 488.2 16.2.11.1) */
+		gpib_ren(s_ren);
 	if (c->proc == DEVICE_READSTB)
 		return gpib_submit_priority(j);
 	if (!gpib_submit(j, GPIB_OWNER_VXI))
@@ -1079,10 +1090,14 @@ static void job_done(vxi_conn_t *c)
 	if (c->proc != DEVICE_READSTB) {
 		s_bus = NULL;
 		board_led_busy(false);
-		/* SDC, GET, GTL and REN send no UNT: an interface link's raw addressing survives them, and so does its hold */
+		/* a device link's sequences start with MTA (SEND SETUP), so none leaves an interface link's raw addressing */
 		link_t *was = s_holder;
-		bool keep = was && was->intf && !c->link->intf && gpib_raw_addressed();
-		s_holder = !gpib_holds_bus(GPIB_OWNER_VXI) ? NULL : keep ? was : c->link;
+		s_holder = !gpib_holds_bus(GPIB_OWNER_VXI) ? NULL : c->link;
+		if (s_holder && c->link->intf && !gpib_raw_addressed()) { /* docmd ATN: a device link's message is still open */
+			s_holder = was;
+			if (!was) /* its link went meanwhile */
+				gpib_abort(j);
+		}
 		if (was && was->end_after) {
 			was->end_after = false;
 			end_message(was); /* only if it still holds: gpib_abort of the finished job unaddresses */
@@ -1105,15 +1120,15 @@ static void job_done(vxi_conn_t *c)
 	reply_result(c, err, j->done, reason);
 }
 
-/* the next connection waiting for the bus, round robin; a holder's own link goes first. An interface link's
- * addressing holds off the other front ends only: other links re-address the bus, as on an E5810 */
+/* the next connection waiting for the bus, round robin. Calls are serialised, messages are not: one left open holds off
+ * the other front ends only, and a link that wants its instrument to itself locks it (VXI-11 B.2.4, B.4.2) */
 static void grant_bus(void)
 {
 	if (s_bus || s_hold)
 		return;
 	for (unsigned k = 0; k < VXI_MAX_CONNS; k++) {
 		vxi_conn_t *c = &s_conns[(s_rr + k) % VXI_MAX_CONNS];
-		if (c->used && (c->stage == ST_WAIT_BUS) && (!s_holder || (s_holder == c->link) || s_holder->intf)) {
+		if (c->used && (c->stage == ST_WAIT_BUS)) {
 			if (start_job(c)) {
 				c->stage = ST_JOB;
 				s_rr = (uint8_t)((s_rr + k + 1) % VXI_MAX_CONNS);
@@ -1139,6 +1154,7 @@ void vxi_init(void)
 	s_holder = NULL;
 	s_hold = false;
 	s_srq = false;
+	s_srq_polled = false;
 	s_rqs = gpib_rqs_count();
 	s_ren = true;
 }
@@ -1169,6 +1185,28 @@ vxi_conn_t *vxi_open(vxi_channel_t ch)
 void vxi_set_peer(vxi_conn_t *c, uint32_t ip)
 {
 	c->peer = ip;
+	if (c->ch != VXI_CH_ABORT)
+		return;
+	/* whose abort channel it is shows only in device_abort's link: until then, any core connection of this client */
+	for (unsigned i = 0; i < VXI_MAX_CONNS; i++) {
+		const vxi_conn_t *o = &s_conns[i];
+		if (o->used && (o->ch == VXI_CH_CORE) && o->linked && (o->peer == ip))
+			c->cores |= 1u << i;
+	}
+}
+
+/* the abort channel goes with its core connection (B.4.5) */
+static void close_aborts(const vxi_conn_t *core)
+{
+	uint32_t bit = 1u << num(core);
+	for (unsigned i = 0; i < VXI_MAX_CONNS; i++) {
+		vxi_conn_t *a = &s_conns[i];
+		if (!a->used || (a->ch != VXI_CH_ABORT) || !(a->cores & bit))
+			continue;
+		a->cores &= ~bit;
+		if (!a->cores)
+			fail(a, "its core connection closed");
+	}
 }
 
 /* a record too big for rx: only a device_write is read on (its data discarded, then error 5), anything else is
@@ -1257,6 +1295,8 @@ void vxi_close(vxi_conn_t *c)
 	if (c->intr != INTR_NONE) /* the interrupt channel goes with its core connection (B.4.5) */
 		vxi_intr_close(c);
 	c->intr = INTR_NONE;
+	if (c->ch == VXI_CH_CORE)
+		close_aborts(c);
 	c->used = false;
 }
 

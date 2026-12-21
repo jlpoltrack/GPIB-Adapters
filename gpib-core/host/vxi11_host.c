@@ -1,7 +1,8 @@
 /* VXI-11 server on the host: the firmware's vxi11.c, gpib_bus.c and instr.c behind POSIX sockets, with a
  * simulated SCPI instrument on the simulated bus; plus raw SCPI on TCP 5025 and Prologix on 1234 (scpi_raw.c,
  * prologix.c), the web page on 8080 (http.c) and NetFinder discovery on UDP 3040 (netfinder.c). For testing clients without hardware (make host).
- *   build/host/vxi11_host [-p portmap_port] [-w web_port]   (default 111: macOS lets users bind it on INADDR_ANY) */
+ *   build/host/vxi11_host [-p portmap_port] [-w web_port] [-b]   (default 111: macOS lets users bind it on INADDR_ANY;
+ *   -b: two more instruments on the bus, at 6 and 14) */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -352,13 +353,23 @@ static void netfinder(int fd, time_t start)
 	}
 }
 
+/* -b: a supply that answers *IDN? only */
+static void bench_supply(sim_dev_t *d)
+{
+	d->in_len = 0;
+	sim_answer(d, "HEWLETT-PACKARD,66332A,0,A.03.02\n", true);
+}
+
 int main(int argc, char **argv)
 {
+	bool bench = false;
 	uint16_t pmap_port = VXI_PORTMAP_PORT, web_port = 8080;
 	int opt;
 
-	while ((opt = getopt(argc, argv, "p:w:")) != -1)
-		if (opt == 'p')
+	while ((opt = getopt(argc, argv, "p:w:b")) != -1)
+		if (opt == 'b')
+			bench = true;
+		else if (opt == 'p')
 			pmap_port = (uint16_t)atoi(optarg);
 		else if (opt == 'w')
 			web_port = (uint16_t)atoi(optarg);
@@ -370,6 +381,10 @@ int main(int argc, char **argv)
 	sim_dev_t *d = sim_add(5, -1);
 	d->on_message = sim_scpi;
 	d->status = 0;
+	if (bench) { /* more on the bus, for the web page's scan: a pre-488.2 meter that ignores *IDN?, and a supply */
+		sim_add(6, -1);
+		sim_add(14, -1)->on_message = bench_supply;
+	}
 	gpib_init();
 	instr_init();
 	instr_startup(idle);
@@ -458,6 +473,8 @@ int main(int argc, char **argv)
 			for (int i = 0; i < WEB_CONNS; i++)
 				if (s_web[i].fd >= 0)
 					http_run(&s_http[i]);
+				else
+					http_release(&s_http[i]);
 			gpib_task();
 		}
 		for (int i = 0; i < VXI_MAX_CONNS; i++)

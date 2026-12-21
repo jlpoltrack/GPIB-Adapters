@@ -13,10 +13,11 @@ from xyphro's UsbGpib, MIT). Public repo.
 | `USBGPIB-STM32/` | `Firmware/` (Makefile, `src/`, `bringup/`, submodules in `lib/`), `bootloader/dapboot` (submodule), `Hardware/` (KiCad, production), `Enclosure/`, `web/` (WebUSB flasher site), `tools/`, `docs/` |
 | `LANGPIB-WCH/` | `Firmware/` (app, `bootloader/`, submodules in `lib/`, `tools/`), `Hardware/` (KiCad, production), `Enclosure/`, `tools/`, `docs/` (incl. `handoff.md`, `production-log.csv`) |
 | `USBGPIB-WCH/` | `Firmware/` (app, `test/`, submodule in `lib/`), `Hardware/` (KiCad, production, generated), `Enclosure/`, `docs/` (`hardware.md` pin map, `firmware.md`, `handoff.md`) |
-| `tools/` | `build_hashes.sh`, `dapboot_embedded.py` (see the refactor rule) |
+| `tools/` | `build_hashes.sh`, `dapboot_embedded.py` (see the refactor rule), `publish_test_build.py` (CI: a branch's firmware onto `test-builds`) |
 | `docs/` | `reviews.md` (pre-release code reviews: range, result, what was left open) |
 | `todo.md` | open work across the family (board tests, release) |
-| `.github/workflows/pages.yml` | CI: builds and tests the three firmwares and the web flasher; a `v*` tag makes a release |
+| `.github/workflows/pages.yml` | CI: builds and tests the three firmwares and the web flasher; a branch push updates `test-builds`; a `v*` tag makes a release |
+| `.github/workflows/site.yml` | run by hand: deploys `main`'s web flasher with the latest release's firmware |
 
 ## Build and test
 
@@ -36,6 +37,8 @@ cd USBGPIB-STM32/web && npm ci && npm test   # web flasher
 
 Flashing, bring-up and production targets: `USBGPIB-STM32/README.md`, `LANGPIB-WCH/docs/firmware.md`,
 `USBGPIB-WCH/docs/firmware.md`. Release: push a `v*` tag; CI builds all three firmwares and publishes a GitHub Release.
+Firmware for a tester without a release: push a branch; the web flasher offers it (`?branch=<name>`).
+Web flasher change without a firmware release: push `main`, then `gh workflow run site.yml`.
 
 ## Rules
 
@@ -100,7 +103,7 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
   `imageVersion`, its tests check the format). Reason: owner (2026-11-29; X.Y.Z everywhere 2026-12-03); nothing (web
   flasher, dapboot, tools) compares versions.
 - **gpib-core VXI-11: check behaviour against the specs in `gpib-core/docs/specs/`** (VXI-11 rev 1.0, VXI-11.1/.2/.3,
-  VPP-4.3, Keysight E5810 user's guide; local only, git-ignored), code comments cite their rule numbers, and a change
+  IEEE 488.2-1992, VPP-4.3, Keysight E5810 user's guide; local only, git-ignored), code comments cite their rule numbers, and a change
   updates `gpib-core/docs/vxi11-conformance.md`. Reason: an outside conformance review (2026-12-07) found error codes
   and timings that had been written from memory; the rule-by-rule check then found nine more.
 - **gpib-core: a front end that runs before `instr_startup()` ends must not submit bus jobs** (VXI-11 uses
@@ -136,3 +139,41 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
 - **USBGPIB-STM32: change dapboot (its source or `BOOT_DEFS`) only when needed.** Reason: any change to `dapboot.bin`
   makes every board rewrite its bootloader pages on the next app update, and a power loss then needs SWD
   (`docs/firmware.md`).
+- **USBGPIB-STM32: change dapboot through headers forced into its build (`src/dapboot_clock.h`, `src/dapboot_led.h`
+  via `BOOT_DEFS -include`), never by editing the submodule.** Reason: the submodule stays upstream's public commit,
+  so clones and CI need no fork; a macro can wrap an upstream call (the LED blink wraps `usbd_poll()`), but the
+  header reaches every dapboot file, so wrap only calls with one call site (2026-12-07).
+- **gpib-core VXI-11: no implicit exclusive use: a half-read or half-written message may hold off the other front ends,
+  never another VXI-11 link.** Reason: VXI-11 B.2.4 serialises calls and B.4.2 makes device_lock the only exclusive
+  access; v0.4.0's hold answered 15 to every other link until the message ended, even on the same connection
+  (outside conformance test, 2026-12-17).
+- **gpib-core VXI-11: SRQ events come from `srq_task()` alone; other code may send one only for an SRQ it has already
+  seen (`s_srq`), and a serial poll's RQS counts as an edge only if its SRQ wasn't reported yet.** Reason: v0.4.0 sent
+  events twice, for an instrument slow enough to drop SRQ passes before its poll ended (the fast simulator hid it) and
+  when SRQ rose in the pass that served enable_srq; test with `sim_dev_t.slow` >= 400 too (2026-12-17).
+- **gpib-core VXI-11: an abort connection closes with its core connection, but only when it can't be another's: by the
+  links its device_abort calls named, else by client address, waiting for the last candidate.** Reason: B.4.5 requires
+  the close, and nothing on the wire ties the two before the first device_abort; a wrong guess would cut a live
+  client's abort channel (outside conformance test, 2026-12-19).
+- **gpib-core VXI-11: rules that name an IEEE 488.2 control sequence (VXI-11.2 B.4.x) are checked against 488.2
+  §16.2 itself (`docs/specs/IEEE-488.2-1992.pdf`, from hb020/ieee488_device's `docs/`).** Reason: device_remote sent SET RWLS without its LLO,
+  leaving the instrument in REMS, and the conformance table marked it ok (hb020/ieee488_device, 2026-12-20).
+- **Test builds for the web flasher go through the `test-builds` branch, read from raw.githubusercontent.com.** Reason:
+  release assets and CI artifacts send no CORS header, so the page can't fetch them; the page itself deploys only from
+  `main` or a `v*` tag, so a flasher change must reach `main` first (2026-12-17).
+- **Flash checks without an instrument (all boards stay off USB without one): the bootloader's own verify plus "not
+  back in DFU within N s"** (`LANGPIB-WCH/Firmware/tools/usb_update.py`, `USBGPIB-STM32/tools/usb_update.py`).
+  Reason: owner wants no-instrument validation; the app's USB never appears, so `++ver` can't be read (2026-12-07).
+- **Web flasher: keep firmware update (WebUSB) and the serial tools (Web Serial) on separate tabs, with Connect only on
+  the Instrument tab.** Reason: a board in DFU has no serial port, so the old header's Connect showed the owner an empty
+  list that looked like missing LANGPIB-WCH support (2026-12-13).
+- **gpib-core HTTP: anything a connection owns beyond its request (an upload, a `/bus` action) is given up by
+  `http_release()`, which the socket layer calls for every slot without a connection.** Reason: lwIP's slots run
+  `http_run()` only while connected and reset only at the next accept, so a closed tab left a bus action running
+  for good, holding the bus from every front end (pre-release review, 2026-12-21).
+- **gpib-core Quiet start-up (`AUTOID_QUIET`) keeps its address in `settings.gpib_addr` and clears the ID cache;
+  the `!autoid quiet` command is parsed ahead of the generated `miniparser` table (`word_command()`).** Reason: no
+  settings record change (older firmware reads value 5 as "on"), and the parser table's generator isn't in the repo
+  (2026-12-21).
+- **gpib-core: `tools/web_screenshots.sh` regenerates `LANGPIB-WCH/docs/web/` from the host server (`vxi11_host -b`:
+  instruments at 5, 6 and 14); rerun it when the page changes.** Reason: the README shows them (2026-12-21).

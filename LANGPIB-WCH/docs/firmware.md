@@ -195,20 +195,29 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
   list` scans interfaces on Linux only). Passes against `vxi11_host` and on board 1 (see "Still to verify").
 - **Web page** (gpib-core `http.c`, TCP 80, three connections, a new one replaces the oldest):
   - `/`: the instrument (GPIB address, `*IDN?`, VISA strings), the network (address, mask, gateway, MAC), serial and
-    firmware, and a form for the network settings (`POST /net`, the same `net` command, plus the start-up
-    instrument ID query: on, off, or after 5, 15 or 30 s, as `++autoid`; invalid values are refused with a message,
-    nothing changes), and the firmware update form (`POST /update`, below; a password field only once one is set). While the
+    firmware, a link to `/bus`, and a form for the settings (`POST /net`, the same `net` command, plus the start-up
+    instrument ID query: on, off, after 5, 15 or 30 s, or Quiet with the instrument's address (no search, `*IDN?`
+    or REN pulse; the power-up IFC remains), as `++autoid`; invalid
+    values are refused with a message, nothing changes), and the firmware update form (`POST /update`, below; a password field only once one is set). While the
     instrument search runs, "Searching for an instrument" in place of the instrument and VISA strings.
+  - `/bus` (gpib-core `webbus.c`): scan addresses 1-30 for listeners, optionally asking each `*IDN?`, and send one
+    command to an address (Write, or Query, which reads the reply: up to 512 bytes, to LF or EOI). The jobs run as
+    their own bus owner while the main loop goes on; one action at a time for the whole server, given up if its
+    connection closes. A query keeps the bus from its write to its read. Refused while the instrument search runs; a
+    job still waiting after 5 s behind another client's open message gives up as "busy". VXI-11 device locks are not
+    seen (they live in the VXI-11 server), so don't use the page on an instrument another program is using. No
+    authentication, like ports 1234 and 5025; pages carry `X-Frame-Options: DENY`.
   - `/lxi/identification`: the LXI identification XML (schema 1.0; while searching, no instrument and no address strings), for Keysight Connection Expert, NI MAX and the
     like. It validates against the LXI Consortium's XSD. `LXIVersion` says 1.6, but the adapter isn't LXI-certified
     and doesn't do the rest of LXI (LAN reset button, LCI, IPv6).
   - No authentication for the settings, like ports 1234 and 5025, which can change the same; the firmware update
-    needs the password only if one is set. A POST (settings or update) from a browser must come from the adapter's
+    needs the password only if one is set. A POST (settings, bus or update) from a browser must come from the adapter's
     own page: an `Origin` other than `http://<its address or name>` or a `Host` that isn't its address, `<hostname>`
     or `<hostname>.local` gets 403, so another site's script (a `no-cors` fetch needs no preflight) or a rebound DNS
     name can't change settings or install firmware. curl and `make netdfu` send neither and are unaffected. The page is rendered again for
     each TCP window rather than buffered, so it costs no RAM per connection beyond the request (~500 B).
-  - On the Mac: `make host` in gpib-core, `build/host/vxi11_host` serves the page on `http://127.0.0.1:8080/`.
+  - On the Mac: `make host` in gpib-core, `build/host/vxi11_host` serves the page on `http://127.0.0.1:8080/`;
+    gpib-core `tools/web_screenshots.sh` regenerates the screenshots in `docs/web/`.
 
 ## Raw SCPI (TCP 5025) and Prologix (TCP 1234)
 
@@ -261,7 +270,8 @@ after the WCH repo's `docs/bootloader-design.md`.
 ## Firmware update in the browser, and releases
 
 Users update at <https://jlpoltrack.github.io/GPIB-Adapters/> (Chrome or Edge, WebUSB; no dfu-util): Update
-firmware, pick the adapter. The page tells the boards apart by their USB strings (the bootloader by bcdDevice 0xDF10
+firmware (on the tab of that name; the Instrument tab's Connect is serial only and never lists the bootloader),
+pick the adapter. The page tells the boards apart by their USB strings (the bootloader by bcdDevice 0xDF10
 and its DFU-mode interface), sends DFU_DETACH, checks the `.dfu` (suffix CRC, header magic, length and image CRC),
 strips the 16-byte suffix and downloads header + image in 4 KB blocks from block 0, as dfu-util does. Chrome may need
 a second pick for the bootloader (same VID:PID, new device). With no instrument found, hold SW1 while plugging in.
@@ -269,7 +279,8 @@ Code: `USBGPIB-STM32/web/src/adapters.ts`, `dfu.ts`.
 
 Releases: push a tag `vX.Y` on main. `.github/workflows/pages.yml` builds and tests both firmwares, creates the GitHub
 Release with `LANGPIB-WCH-vX.Y.dfu` and `USBGPIB-STM32-vX.Y.bin`, and deploys the page with those same files (repo
-variable `PAGES_ENABLED`; the `github-pages` environment must allow `v*` tags). Pushes and PRs only build and test.
+variable `PAGES_ENABLED`; the `github-pages` environment must allow `v*` tags). PRs only build and test; a
+branch push also becomes a test build the page offers (`USBGPIB-STM32/README.md`, Test builds).
 CI uses the xPack toolchain release pinned in the workflow (keep it equal to the local one).
 
 ## Firmware update over Ethernet
@@ -348,6 +359,11 @@ No GPIB instrument or LAN is needed. Steps 1-4 pass against the WCH repo's `gdb_
 socket://127.0.0.1:3333 --no-boot-check`); the UART check waits for a board. On hardware a board takes about 10 s:
 129 KB programmed and verified in 5.9 s (21 KB/s). Needs the probe firmware from Reference-WCH 2026-11-21 or later:
 older ones left the flash half unlocked after the mass erase, and the next sector erase hung.
+
+Boards already flashed update over USB with `Firmware/tools/usb_update.py [FILE.dfu]` (a release `.dfu` or
+`build/langpib.dfu`), about 25 s a board, no instrument needed: the board sits in DFU (SW1 at plug-in) or runs the app.
+Pass = the bootloader's OK at manifestation (it checks the CRC over the image in flash before writing the header) and
+no return to DFU in the next 15 s. It adds a row to `docs/production-log.csv` (UID, app version, image CRC).
 
 ## Phases
 

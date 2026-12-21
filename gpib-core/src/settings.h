@@ -7,7 +7,9 @@
 /* Persistent settings, kept as CRC-checked records in a two-page flash log.
  * Edit the fields of `settings`, then call settings_changed(). */
 
-enum { AUTOID_ON, AUTOID_OFF, AUTOID_SLOW, AUTOID_SLOWER, AUTOID_SLOWEST };
+enum { AUTOID_ON, AUTOID_OFF, AUTOID_SLOW, AUTOID_SLOWER, AUTOID_SLOWEST, AUTOID_QUIET, AUTOID_MODES };
+/* AUTOID_QUIET: no addressing, *IDN? or REN pulse at start-up (gpib_init()'s IFC remains); the instrument is at
+ * gpib_addr, set by settings_quiet() */
 enum { USB_MODE_BOTH, USB_MODE_TMC, USB_MODE_CDC }; /* interfaces besides DFU runtime */
 enum { NET_MODE_DHCP, NET_MODE_STATIC };              /* DHCP falls back to AutoIP (169.254.x.x) */
 
@@ -19,7 +21,7 @@ typedef struct {
 	uint8_t autoid;         /* AUTOID_* */
 	uint8_t read_term;      /* '\n', '\r', or 0 for EOI only */
 	uint8_t idstring_short; /* cut the serial string to 20 characters (for Matlab) */
-	uint8_t gpib_addr;      /* address the cached ID string belongs to */
+	uint8_t gpib_addr;      /* address the cached ID string belongs to; AUTOID_QUIET: the instrument's */
 	char    id[SETTINGS_ID_LEN];
 	/* Prologix port (++savecfg) */
 	uint8_t  px_addr;        /* SETTINGS_NO_ADDR: the instrument autoid found */
@@ -40,5 +42,7 @@ void settings_init(void);
 void settings_changed(void); /* schedules a write once changes have settled */
 void settings_task(void);
 void settings_flush(void);   /* writes pending changes now */
+bool settings_quiet(uint8_t addr); /* AUTOID_QUIET with the instrument at addr (1-30); false if out of range */
+bool settings_quiet_addr_ok(void); /* AUTOID_QUIET's address is one settings_quiet() accepts */
 
 #endif /* SETTINGS_H_ */

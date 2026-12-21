@@ -25,7 +25,7 @@ typedef enum {
 	GPIB_OP_UNADDRESS, /* UNL + UNT, ends a message cut short */
 	GPIB_OP_LISTEN_ONLY, /* READ without addressing: capture an instrument in talk-only mode (plotter output) */
 	GPIB_OP_TALK_ONLY,   /* WRITE without addressing: to listen-only devices (printers, plotters) */
-	GPIB_OP_REMOTE,    /* listen-address the instrument with REN true (IEEE 488.2 SET RWLS) */
+	GPIB_OP_REMOTE,    /* IEEE 488.2 SET RWLS: REN, the instrument listens, LLO */
 	/* for VXI-11 interface links; addressing left by COMMAND holds the bus like an open message */
 	GPIB_OP_COMMAND,   /* len bytes from buf sent with ATN (IEEE 488.2 SEND COMMAND) */
 	GPIB_OP_DCL,       /* device clear, all instruments */
@@ -42,7 +42,7 @@ typedef enum {
 #define GPIB_SOFT_TMO   0x10 /* READ: timeout_ms is per byte and ends the message normally (timed_out set) */
 #define GPIB_BYTE_TMO   0x20 /* WRITE, TALK_ONLY: timeout_ms restarts with each byte the listener takes */
 
-enum { GPIB_OWNER_TMC, GPIB_OWNER_CDC, GPIB_OWNER_VXI, GPIB_OWNER_RAW, GPIB_OWNER_PX_NET, GPIB_OWNERS }; /* RAW: TCP 5025, PX_NET: Prologix on TCP 1234 */
+enum { GPIB_OWNER_TMC, GPIB_OWNER_CDC, GPIB_OWNER_VXI, GPIB_OWNER_RAW, GPIB_OWNER_PX_NET, GPIB_OWNER_WEB, GPIB_OWNERS }; /* RAW: TCP 5025, PX_NET: Prologix on TCP 1234, WEB: the web page's bus tools */
 /* job->owner of a priority job and of the bus's own unaddress (not front ends: no queue slot) */
 enum { GPIB_OWNER_PRIO = GPIB_OWNERS, GPIB_OWNER_BUS, GPIB_OWNER_CODES };
 
@@ -76,6 +76,7 @@ bool gpib_submit(gpib_job_t *job, uint8_t owner); /* false while that owner has 
 bool gpib_submit_priority(gpib_job_t *job);       /* false while another priority job is queued */
 void gpib_task(void);
 void gpib_abort(gpib_job_t *job);                 /* ends the job now as GPIB_ABORTED; once finished, ends its message */
+bool gpib_queued(const gpib_job_t *job);          /* submitted, not started: another owner has the bus */
 gpib_status_t gpib_run(gpib_job_t *job, uint8_t owner); /* blocking, for start-up */
 uint8_t gpib_last_owner(void); /* the front end that last submitted a job (priority jobs don't count) */
 void gpib_ifc(void);                              /* aborts every job, then interface clear */
@@ -84,6 +85,7 @@ bool gpib_connected(void);
 bool gpib_unplugged(void); /* main loop: not connected on every call for UNPLUG_MS (5 ms) */
 bool gpib_srq(void);
 uint32_t gpib_rqs_count(void); /* serial polls that found RQS: shows an SRQ polled away between two gpib_srq() reads */
+bool gpib_polling(void);       /* a serial poll is on the bus: it makes the instrument drop SRQ before it ends */
 bool gpib_holds_bus(uint8_t owner);              /* that owner left an instrument addressed */
 bool gpib_raw_addressed(void);                    /* that addressing came from GPIB_OP_COMMAND (track()) */
 void gpib_set_address(uint8_t addr);              /* the controller's own primary address 0-30 (0 after reset) */

@@ -115,6 +115,34 @@ def check_intr(host, srq_cmd):
     v.close()
 
 
+def check_abort_close(host):
+    """the server closes an abort connection with its core connection (VXI-11 B.4.5)"""
+    for used in (True, False):
+        v = vxi11.Instrument(host, "inst0")
+        v.timeout = 3
+        v.open()
+        if used:
+            v.abort()
+            sock = v.abort_client.sock
+        else:
+            sock = socket.create_connection((host, v.abort_port), 3)
+            time.sleep(0.3)  # accepted before the core connection goes
+        v.client.sock.shutdown(socket.SHUT_WR)
+        sock.settimeout(3)
+        t0 = time.time()
+        try:
+            closed = sock.recv(16) == b""
+        except ConnectionResetError:
+            closed = True
+        except socket.timeout:
+            closed = False
+        check(f"abort channel {'' if used else '(never used) '}closed with its core connection", closed,
+              f"{1000 * (time.time() - t0):.0f} ms")
+        sock.close()
+        v.client.sock.close()
+        v.link = v.client = None
+
+
 def check_interface(host):
     """interface link (gpib0) and device_docmd, as python-vxi11's InterfaceDevice uses them (VXI-11.2 B.1.3, B.4, B.5)"""
     g = vxi11.InterfaceDevice(host, "gpib0")
@@ -264,6 +292,7 @@ def main():
         check("python-vxi11 after abort", good(v.ask("*IDN?")))
     v.close()
 
+    check_abort_close(a.host)
     check_intr(a.host, a.srq_cmd or (None if a.board else "SRQ"))
     check_interface(a.host)
 

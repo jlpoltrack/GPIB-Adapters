@@ -23,7 +23,7 @@ CH32X035G8U6 (U1, 48 MHz HSI, no crystal)
 | 1 | PC15/CC2 | spare | | PD PHY pin; CC uses external Rd |
 | 2 | VDD | +5V | | 100n + 10u (C1, C2), the board's only caps |
 | 3 | PC0 | spare | | |
-| 4 | PC3 | LED | | high = on, sources about 2.5 mA through D2 and R4 to GND (owner: GND is free in the pour); D2 sits straight above |
+| 4 | PC3 | LED | | high = on, sources about 2.5 mA through D2 and R4 to GND (owner: GND is free in the pour); D2 sits under J4's west end |
 | 5 | PA0 | DIO1 | 1 | DIO in J3's lane order (back / front row alternating): one GPIOA read / BSHR write |
 | 6 | PA1 | DIO5 | 13 | through 256-entry tables, as LANGPIB-WCH's `gpib_pins.h` |
 | 7 | PA2 | DIO2 | 2 | |

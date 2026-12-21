@@ -8,11 +8,11 @@
   </head>
   <body>
     <header>
-      <div>
-        <h1>GPIB Adapters</h1>
-        <p class="sub" id="version">Not connected</p>
-      </div>
-      <button id="connect" class="primary">Connect</button>
+      <h1>GPIB Adapters</h1>
+      <nav aria-label="Sections">
+        <a href="#firmware">Firmware update</a>
+        <a href="#instrument">Instrument</a>
+      </nav>
     </header>
 
     <p id="unsupported" class="banner" hidden>
@@ -20,6 +20,7 @@
     </p>
 
     <main>
+      <div class="panel" id="panel-firmware">
       <section class="card wide" id="fw-card">
         <h2>Firmware update</h2>
         <p id="fw-release">Release firmware: <span id="fw-info">none on this page (choose a file below)</span></p>
@@ -28,9 +29,13 @@
         <div class="row fw-steps">
           <button id="fw-update" class="primary">Update firmware</button>
           <label class="check"><input type="radio" name="fw-src" value="latest" id="fw-latest" disabled /> Release</label>
+          <label class="check"><input type="radio" name="fw-src" value="branch" id="fw-branch-radio" disabled /> Test build
+            <select id="fw-branch" aria-label="Branch" disabled><option>none</option></select></label>
           <label class="check"><input type="radio" name="fw-src" value="file" id="fw-file-radio" checked />
             <input type="file" id="fw-file" accept=".bin,.dfu" aria-label="Firmware file" /></label>
         </div>
+        <p id="fw-branch-hint" class="hint" hidden>Test builds are the latest firmware of a branch in the repo: not
+          released, for trying a fix. They may show the last release's version number. To go back, write the Release.</p>
         <progress id="fw-progress" max="1" value="0"></progress>
         <p id="fw-status" aria-live="polite"></p>
         <details>
@@ -41,6 +46,22 @@
             "DAPBoot DFU Bootloader" (USBGPIB-STM32). Linux needs a udev rule giving your user access to 1209:0001
             and 1209:db42. Use Chrome or Edge on a desktop computer.</p>
         </details>
+      </section>
+
+      </div>
+
+      <div class="panel" id="panel-instrument" hidden>
+      <section class="card wide" id="conn-card">
+        <div class="row">
+          <div>
+            <h2>Serial connection</h2>
+            <p id="version" aria-live="polite">Not connected</p>
+          </div>
+          <button id="connect" class="primary">Connect</button>
+        </div>
+        <p class="hint">For settings, bus scan, terminal and plotter capture. The adapter's serial port appears once it
+          has found a GPIB instrument. In its updater (DFU mode) it has none: use <a href="#firmware">Firmware
+          update</a>.</p>
       </section>
 
       <section class="card" id="settings-card">
@@ -67,8 +88,10 @@
               <option value="on">On</option><option value="slow">On, wait 5 s</option>
               <option value="slower">On, wait 15 s</option><option value="slowest">On, wait 30 s</option>
               <option value="off">Off (address only)</option>
+              <option value="quiet">Quiet: no search or *IDN?, instrument at this address</option>
             </select>
           </label>
+          <label id="quiet-row" hidden>Quiet: instrument's GPIB address <input id="quiet-addr" type="number" min="1" max="30" /></label>
           <label>USB serial string
             <select name="idstring"><option value="normal">Full</option><option value="short">Short (20 characters)</option></select>
           </label>
@@ -123,6 +146,7 @@
         <p class="hint">Send writes to the instrument (lines starting with ++ go to the adapter). Query sends and reads
           the answer up to EOI. Read reads whatever the instrument has.</p>
       </section>
+      </div>
     </main>
 
     <footer>

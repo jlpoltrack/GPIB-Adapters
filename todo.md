@@ -58,16 +58,23 @@ copies in `gpib-core/docs/specs/`, see AGENTS.md) and update that checklist with
   off the bus until it unaddresses or closes the link.
 - SRQ events with a VISA that uses the interrupt channel (NI or Keysight VISA on Windows: `viEnableEvent` with
   `VI_EVENT_SERVICE_REQ`).
+- v0.5.0 on board 1 (not yet on hardware): Quiet start-up with the HP 3456A (log shows no search; VISA and the
+  page still reach it), `/bus` scan with and without `*IDN?`, a query and a write, and a browser tab closed during a
+  scan (the next one starts). On a USBGPIB-STM32: `++autoid quiet 6` from the web flasher's Instrument tab.
+- USBGPIB-WCH V1.1 (ordered at JLC 2026-12-10): first bring-up (`USBGPIB-WCH/docs/firmware.md`). D2 was turned to
+  the silk in JLC's preview: drive PC3 over SDI to check it lights, and record the result in Tools-KiCad's
+  `docs/gotchas/jlc.md` (C2297).
 
 ## 2. Release
 
-Released as v0.4.0 (2026-12-07). Kept as the checklist for the next release.
+Released as v0.5.0 (2026-12-21; v0.4.0 2026-12-07). Kept as the checklist for the next release.
 
 - Pre-release review done (2026-12-07, [docs/reviews.md](docs/reviews.md)); its fixes checked on board 1 with the
   HP 3456A, as are the owner's choices that followed (keepalive ~45 s, interrupt channel to the client's own
   address) and the nits; what stays open, and why, is in the same file.
 - Bump the version on all three boards together (`APP_FW_VERSION`, `APP_USB_BCD`; AGENTS.md learnings).
 - Before tagging, compare the dapboot copy embedded in the new release app with the last release's
-  (`tools/dapboot_embedded.py`, AGENTS.md rules).
-- Squash the commits since v0.3.0 into one `GPIB-Adapters vX.Y.Z` commit (AGENTS.md rules), then push the `v*` tag;
+  (`tools/dapboot_embedded.py`, AGENTS.md rules). v0.5.0 differs from v0.4.0 on purpose (the DFU double blink,
+  `src/dapboot_led.h`): every STM32 board rewrites its bootloader once on that update.
+- Squash the commits since the last tag into one `GPIB-Adapters vX.Y.Z` commit (AGENTS.md rules), then push the `v*` tag;
   CI builds the three firmwares and publishes the GitHub Release.

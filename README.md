@@ -2,6 +2,9 @@
 
 GPIB (IEEE-488) adapters that plug straight into an instrument's GPIB socket.
 
+**Web page: <https://jlpoltrack.github.io/GPIB-Adapters/>** (Chrome or Edge). Update an adapter's firmware over
+USB and talk to the instrument from the browser, with nothing to install.
+
 | Folder | What it is |
 |---|---|
 | [gpib-core](gpib-core) | Shared, board-independent firmware (descended from xyphro's UsbGpib) |
@@ -20,12 +23,29 @@ make -C LANGPIB-WCH/Firmware       # riscv-none-elf-gcc (xPack)
 make -C USBGPIB-WCH/Firmware       # riscv-none-elf-gcc (xPack)
 ```
 
-Flashing and setup are in each board's README and `docs/firmware.md`.
+Flashing and setup are in each board's README and `docs/firmware.md`; the [web page](https://jlpoltrack.github.io/GPIB-Adapters/)
+flashes released firmware without any tools.
 
 ## Releases
 
-Firmware versions follow the release tag: v0.4.0 reports 0.4.0 on every board (`++ver`, web page); the USB
-bcdDevice holds only 0.4 (0x004x).
+Firmware versions follow the release tag: v0.5.0 reports 0.5.0 on every board (`++ver`, web page); the USB
+bcdDevice holds only 0.5 (0x005x).
+
+**v0.5.0**
+- **All boards, Quiet start-up:** for older instruments that hang on the start-up search or `*IDN?`. With
+  `++autoid quiet <addr>` (`!autoid quiet <addr>` on USBTMC, the LANGPIB-WCH settings form, or the web flasher's
+  Instrument tab) the adapter skips the bus search, the ID query and the REN pulse, and uses the instrument at that
+  address. Only the power-up interface clear remains.
+- **LANGPIB-WCH web page, bus tools (`/bus`):** scan addresses 1-30, optionally asking each instrument `*IDN?`, and
+  send a write or a query to any address ([screenshots](LANGPIB-WCH/README.md#web-page)).
+- **LANGPIB-WCH, VXI-11 conformance:** one event per SRQ; an open message no longer keeps other links out (B.2.4);
+  docmd gets through an open message; no SRQ event when the interrupt channel opens (B.4.15); the abort channel
+  closes with its core connection (B.4.5); device_remote sends LLO, so the instrument enters RWLS (B.4.9); addressed
+  sequences start with MTA (IEEE 488.2 SEND SETUP); REN stays false 100 ms before going true (16.2.11.1).
+- **Web flasher:** separate Firmware update and Instrument tabs, and test builds of any branch.
+- **USBGPIB-STM32:** the bootloader double-blinks the LED in DFU. **Updating to v0.5.0 rewrites the bootloader once:
+  don't unplug the adapter until the flasher says Done** (a power loss then needs SWD).
+- Tools: `usb_update.py` for LANGPIB-WCH and USBGPIB-STM32, checks that need no instrument.
 
 **v0.4.0**
 - LANGPIB-WCH, VXI-11:

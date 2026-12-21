@@ -17,7 +17,8 @@ The board-independent firmware of the GPIB adapters, shared by
 | `netfinder` | Prologix NetFinder discovery (UDP 3040): answers the identify request only, never the settings change |
 | `settings`, `trace` | CRC-checked settings log in flash; GPIB bus trace, with front-end events (`trace_note()`) |
 | `netcfg` | network settings (DHCP / static, hostname, VXI-11 interface name, update password from USB only): `!net` and `++net`; the board's network code reads them |
-| `http` | web page (`/`), LXI identification (`/lxi/identification`, schema 1.0), a network settings form and, with the board's `board_update_*()` hooks, a firmware upload (`POST /update`); on any `port_t` |
+| `http` | web page (`/`), LXI identification (`/lxi/identification`, schema 1.0), a settings form, the bus tools (`/bus`) and, with the board's `board_update_*()` hooks, a firmware upload (`POST /update`); on any `port_t` |
+| `webbus` | the web page's bus tools: listener scan (with `*IDN?` if asked), one write or query, as non-blocking jobs of their own bus owner |
 | `mdns_lwip` | mDNS on lwIP: `<hostname>.local`, `_vxi-11._tcp`, `_scpi-raw._tcp`, `_lxi._tcp`, `_http._tcp` (with `LWIP_MDNS_RESPONDER`) |
 
 ## What a board provides
@@ -45,6 +46,7 @@ python3 -m venv .venv && .venv/bin/pip install -r tools/requirements.txt
 build/host/vxi11_host & .venv/bin/python tools/vxi11_check.py   # PyVISA-py + python-vxi11 checks, SRQ events
 .venv/bin/python tools/sockets_check.py                          # raw SCPI and Prologix over TCP
 .venv/bin/python tools/netfinder_check.py                        # Prologix NetFinder discovery (UDP 3040)
+tools/web_screenshots.sh                                         # web page screenshots into LANGPIB-WCH/docs/web (Chrome)
 ```
 
 Builds use `-Wall -Wextra -Werror`, nothing suppressed.

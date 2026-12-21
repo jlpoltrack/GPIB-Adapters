@@ -1,6 +1,7 @@
 import './style.css';
-import { PrologixClient } from './prologix';
+import { autoidArg, autoidView, PrologixClient } from './prologix';
 import { APP_FILTER, BOOT_FILTER, detach, flash } from './dfu';
+import { BUILDS_URL, buildLabel, parseBuilds, type Build } from './builds';
 import { BOARDS, identify, prepareImage, type Board, type Prepared } from './adapters';
 
 const USB_FILTER = { usbVendorId: 0x1209, usbProductId: 0x0001 };
@@ -14,6 +15,22 @@ let client: PrologixClient | null = null;
 let quiet = 0; // > 0 while the page talks to the adapter itself: keep that out of the terminal
 let capture: number[] | null = null; // bytes of a listen-only capture in progress
 let captured: Uint8Array<ArrayBuffer> | null = null;
+
+/* --- tabs --------------------------------------------------------------------------------------------- */
+
+const TABS = ['firmware', 'instrument'];
+
+/** Shows the tab named in the URL's hash, the first one by default. */
+function showTab(): void {
+  const hash = location.hash.slice(1);
+  const tab = TABS.includes(hash) ? hash : TABS[0];
+  for (const t of TABS) {
+    $(`panel-${t}`).hidden = t !== tab;
+    const link = document.querySelector(`nav a[href="#${t}"]`)!;
+    if (t === tab) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+}
 
 /* --- terminal ----------------------------------------------------------------------------------------- */
 
@@ -65,7 +82,14 @@ async function readLoop(p: SerialPort): Promise<void> {
 }
 
 async function connect(): Promise<void> {
-  const p = await navigator.serial.requestPort({ filters: [USB_FILTER] });
+  let p: SerialPort;
+  try {
+    p = await navigator.serial.requestPort({ filters: [USB_FILTER] });
+  } catch (e) {
+    if (!(e instanceof DOMException && e.name === 'NotFoundError')) throw e;
+    $('version').textContent = 'No port chosen. If the list was empty, the adapter has no instrument or is in its updater.';
+    return;
+  }
   await p.open({ baudRate: 115200 });
   await p.setSignals({ dataTerminalReady: true });
   port = p;
@@ -128,14 +152,24 @@ async function loadSettings(): Promise<void> {
         const v = await c.query(el.name);
         if (v === null) continue;
         if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = v === '1';
+        else if (el.name === 'autoid') showAutoid(v);
         else el.value = v;
       }
     }
   });
 }
 
+/* ++autoid answers "quiet N" in Quiet mode: the select shows the mode, the address field N */
+function showAutoid(reply: string): void {
+  const { mode, addr } = autoidView(reply);
+  field(adapterForm(), 'autoid').value = mode;
+  if (addr) $<HTMLInputElement>('quiet-addr').value = addr;
+  $('quiet-row').hidden = mode !== 'quiet';
+}
+
 async function saveField(ev: Event): Promise<void> {
   const el = ev.target as HTMLInputElement | HTMLSelectElement;
+  if (client && (el.name === 'autoid' || el.id === 'quiet-addr')) return saveAutoid();
   if (!client || !el.name) return;
   const value = el instanceof HTMLInputElement && el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value.trim();
   if (value === '') return;
@@ -145,6 +179,18 @@ async function saveField(ev: Event): Promise<void> {
   if (now === null) return;
   if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = now === '1';
   else el.value = now;
+}
+
+async function saveAutoid(): Promise<void> {
+  if (!client) return;
+  const mode = field(adapterForm(), 'autoid').value;
+  $('quiet-row').hidden = mode !== 'quiet';
+  const arg = autoidArg(mode, $<HTMLInputElement>('quiet-addr').value);
+  if (arg === null) return; // Quiet waits for its address
+  await client.command(`autoid ${arg}`);
+  const c = client;
+  const now = await quietly(() => c.query('autoid'));
+  if (now !== null) showAutoid(now);
 }
 
 /* --- bus ---------------------------------------------------------------------------------------------- */
@@ -252,9 +298,15 @@ interface Release {
   files: Partial<Record<Board, string>>;
 }
 
+/** A checked image and where it came from, e.g. "release v0.4.0". */
+interface Image extends Prepared {
+  source: string;
+}
+
 let release: Release | null = null;
 let awaiting: Board | null = null; // detached, but the updater needs a second pick in the chooser
-let pending: Prepared | null = null; // the image checked before detaching
+let builds: Build[] = [];
+let pending: Image | null = null; // the image checked before detaching
 
 function fwStatus(text: string): void {
   $('fw-status').textContent = text;
@@ -271,32 +323,71 @@ async function findRelease(): Promise<void> {
     if (!r.ok) return;
     release = (await r.json()) as Release;
     $<HTMLInputElement>('fw-latest').disabled = false;
-    $<HTMLInputElement>('fw-latest').checked = true;
+    if (!$<HTMLInputElement>('fw-branch-radio').checked) $<HTMLInputElement>('fw-latest').checked = true;
     $('fw-info').textContent = `${release.version}${release.date ? ` (${release.date})` : ''}`;
   } catch {
     /* only on the published site */
   }
 }
 
-async function firmwareFor(board: Board): Promise<Prepared> {
+/** Lists the branch builds; a link with ?branch=<name> has that one chosen. */
+async function findBuilds(): Promise<void> {
+  const wanted = new URLSearchParams(location.search).get('branch');
+  try {
+    const r = await fetch(`${BUILDS_URL}index.json`, { cache: 'no-store' });
+    if (r.ok) builds = parseBuilds(await r.json());
+  } catch {
+    /* offline, or no builds yet */
+  }
+  const radio = $<HTMLInputElement>('fw-branch-radio');
+  const select = $<HTMLSelectElement>('fw-branch');
+  if (builds.length) {
+    select.replaceChildren(...builds.map((b) => new Option(buildLabel(b), b.branch)));
+    select.disabled = radio.disabled = false;
+  }
+  if (wanted === null) return;
+  if (builds.some((b) => b.branch === wanted)) {
+    select.value = wanted;
+    radio.checked = true;
+    showBranchHint();
+  } else {
+    fwStatus(`There is no test build of the branch "${wanted}".`);
+  }
+}
+
+function showBranchHint(): void {
+  $('fw-branch-hint').hidden = !$<HTMLInputElement>('fw-branch-radio').checked;
+}
+
+async function firmwareFor(board: Board): Promise<Image> {
   let bytes: Uint8Array;
+  let source: string;
   if ($<HTMLInputElement>('fw-latest').checked) {
     const name = release?.files[board];
     if (!name) throw new Error(`This page has no ${BOARDS[board].name} firmware.`);
     const r = await fetch(`./firmware/${name}`, { cache: 'no-store' });
     if (!r.ok) throw new Error(`Could not download ${name}.`);
     bytes = new Uint8Array(await r.arrayBuffer());
+    source = `release ${release!.version}`;
+  } else if ($<HTMLInputElement>('fw-branch-radio').checked) {
+    const b = builds.find((x) => x.branch === $<HTMLSelectElement>('fw-branch').value);
+    const name = b?.files[board];
+    if (!b || !name) throw new Error(`This test build has no ${BOARDS[board].name} firmware.`);
+    const r = await fetch(BUILDS_URL + name, { cache: 'no-store' });
+    if (!r.ok) throw new Error(`Could not download ${name}. If the branch was just updated, reload the page in a few minutes.`);
+    bytes = new Uint8Array(await r.arrayBuffer());
+    source = `test build ${buildLabel(b)}`;
   } else {
     const f = $<HTMLInputElement>('fw-file').files?.[0];
     if (!f) throw new Error('Choose a firmware file first (.bin for USBGPIB-STM32, .dfu for LANGPIB-WCH).');
     bytes = new Uint8Array(await f.arrayBuffer());
+    source = 'the file';
   }
-  return prepareImage(board, bytes);
+  return { ...prepareImage(board, bytes), source };
 }
 
-function sourceLabel(p: Prepared): string {
-  const v = p.version ? `firmware ${p.version}` : 'the firmware';
-  return $<HTMLInputElement>('fw-latest').checked && release ? `${v} from release ${release.version}` : `${v} from the file`;
+function sourceLabel(p: Image): string {
+  return `${p.version ? `firmware ${p.version}` : 'the firmware'} from ${p.source}`;
 }
 
 /** Polls for the board's updater after a detach; null if it doesn't show up (no permission for it yet). */
@@ -352,7 +443,7 @@ async function fwUpdate(): Promise<void> {
 
   if (client) { // the settings' serial port is open: restart over it (works on every OS without a WebUSB driver)
     const board = boardFromVer($('version').textContent ?? '');
-    if (!board) throw new Error('Disconnect the serial port first: the adapter did not say which one it is.');
+    if (!board) throw new Error('Disconnect the serial port first (Instrument tab): the adapter did not say which one it is.');
     pending = await firmwareFor(board);
     await client.command('dfu');
     await disconnect();
@@ -392,6 +483,9 @@ function fwGuard(op: () => Promise<void>): () => void {
 
 /* --- wiring ------------------------------------------------------------------------------------------- */
 
+window.addEventListener('hashchange', showTab);
+showTab();
+
 function guard(op: () => Promise<void>): () => void {
   return () => {
     op().catch((e: unknown) => show(`! ${e instanceof Error ? e.message : String(e)}\n`, 'error'));
@@ -424,9 +518,18 @@ $('capture-start').addEventListener('click', guard(captureStart));
 $('capture-stop').addEventListener('click', guard(captureStop));
 $('capture-save').addEventListener('click', captureSave);
 $('fw-update').addEventListener('click', fwGuard(fwUpdate));
-$('fw-file').addEventListener('change', () => ($<HTMLInputElement>('fw-file-radio').checked = true));
+$('fw-file').addEventListener('change', () => {
+  $<HTMLInputElement>('fw-file-radio').checked = true;
+  showBranchHint();
+});
+$('fw-branch').addEventListener('change', () => {
+  $<HTMLInputElement>('fw-branch-radio').checked = true;
+  showBranchHint();
+});
+for (const id of ['fw-latest', 'fw-branch-radio', 'fw-file-radio']) $(id).addEventListener('change', showBranchHint);
 if (!('usb' in navigator)) {
   $('unsupported').hidden = false;
   $<HTMLButtonElement>('fw-update').disabled = true;
 }
 void findRelease();
+void findBuilds();

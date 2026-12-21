@@ -18,13 +18,13 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | B.1.1-B.1.3 | Ethernet, TCP, ONC RPC + XDR | ok | Multi-fragment records accepted |
 | B.1.4 | Portmapper | ok | TCP and UDP 111: NULL, GETPORT (also for itself), DUMP (`rpcinfo -p`) |
 | B.1.5, B.2.1 | Every call implemented; core, abort and interrupt channels | ok | |
-| B.2.2-B.2.4 | In-order calls, reply after the action, I/O serialised | ok | One call per connection at a time; one VXI-11 job on the bus |
+| B.2.2-B.2.4 | In-order calls, reply after the action, I/O serialised | ok | One call per connection at a time; one VXI-11 job on the bus. Calls are serialised, messages aren't: while one link's is half read or written, other links' calls run in between (B.4.1, B.4.2: exclusive use takes a lock; until v0.4.0 they waited, up to error 15). USBTMC, raw 5025 and Prologix do wait for it. A call queued behind another link's counts the wait in its io_timeout |
 | B.2.5, B.2.7, B.2.8 | Abort channel; one abort port; core works without it | ok | |
 | B.2.6, B.2.9, B.2.10, B.3.1 | Interrupt channel | ok | Opened by create_intr_chan (an outgoing TCP connection), one per core connection, shared by its links; device_intr_srq goes out one-way, also in the middle of a call (Perm B.3.1) |
 | Rec B.4.1, B.4.2, B.4.1 | Several servers, several links per device | ok | 6 TCP connections for portmapper, core and abort together |
 | B.4.2, Obs B.4.5 | At least io_timeout for I/O; lock wait not counted | ok | An infinite io_timeout (>= 0x40000000, 12 days: nearer 2^31 the deadline arithmetic would wrap) is 120 s, as on the E5810; io_timeout 0 answers 15 without touching the bus (Perm B.4.1: does not block); io_timeout starts when the lock is held; enforced also while queued behind another front end (500 ms grace); settling delays (SDC 150 ms, GTL 100 ms) not counted |
 | B.4.3 | At least lock_timeout; 0 fails at once | ok | lock_timeout >= 0x40000000 waits forever |
-| B.4.5 | Closed core connection frees links, locks, channels | ok / open | Links, locks, job and interrupt channel freed; the abort connection isn't tied to it |
+| B.4.5 | Closed core connection frees links, locks, channels | ok | Links, locks, job, interrupt channel and abort connection (until v0.4.0 that stayed open). Its device_abort calls show which core connection an abort connection belongs to; before the first one it counts for every core connection from the same address that had a link when it opened, and closes with the last of them (so one never used, from a client with several core connections, can outlive its own). python-vxi11 keeps its abort connection over `close()` and `open()`, so its next `abort()` fails (set `abort_client = None` after `close()`) |
 | Rec B.4.3 | Detect dead clients | ok | TCP keepalive after 30 s idle, 3 probes 5 s apart: a vanished client's links, locks and bus hold go in ~45 s (the E5810 waits 7200 s; lwIP's default is 2 h 11 min) |
 
 ## VXI-11: the calls (B.6)
@@ -42,10 +42,10 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | B.6.23 | read ends on END, requestSize (0: no bus action), term char, full buffer | ok | |
 | B.6.24-B.6.30 | read errors and partial data | ok | |
 | B.6.31-B.6.38 | readstb | ok | Serial poll as a priority job with its own job slot |
-| B.6.39-B.6.46 | trigger | ok | UNL, LAD, GET, UNL |
-| B.6.47-B.6.54 | clear | ok | UNL, LAD, SDC, UNL, 150 ms |
-| B.6.55-B.6.62 | remote | ok | SET RWLS: REN, UNL, LAD, UNL |
-| B.6.63-B.6.70 | local | ok | UNL, LAD, GTL, 100 ms, UNL |
+| B.6.39-B.6.46 | trigger | ok | MTA, UNL, LAD, GET, UNL |
+| B.6.47-B.6.54 | clear | ok | MTA, UNL, LAD, SDC, UNL, 150 ms |
+| B.6.55-B.6.62 | remote | ok | SET RWLS: REN (after 100 ms false), MTA, UNL, LAD, LLO, UNL (LLO missing before 2026-12-20, found by hb020/ieee488_device) |
+| B.6.63-B.6.70 | local | ok | MTA, UNL, LAD, GTL, 100 ms, UNL |
 | B.6.71-B.6.77 | lock: 11 if this link has it; waitlock; abortable; freed with the connection | ok | Taking a lock ends another link's message left open on that device |
 | B.6.78-B.6.81 | unlock: 0, 4, 12 | ok | |
 | B.6.82-B.6.92 | create/destroy_intr_chan | ok | TCP only: 8 for UDP, other families, a progNum other than 0x0607B1 or a progVers other than 1; 29 if one exists; 6 if the connection fails or takes over 3 s (also for hostAddr 0 or port 0); the connection goes to the client's own address whatever hostAddr says (no connections to other hosts on a client's word; also suits multi-homed clients); destroy 0, or 6 with none (also once the client closed it) |
@@ -69,7 +69,7 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | B.4.6, B.4.8 | Interface clear = DCL (all), trigger = GET to the instruments addressed | ok? | DCL followed by 150 ms, as SDC; GET alone (group trigger: address the listeners with send command first) |
 | B.4.10, B.4.12, B.4.17 | Interface remote, local, readstb: 8 | ok | |
 | B.5.1, B.5.3 | Table B.1 commands only (else 8); other data_in lengths or datasizes: 5, no action | ok | Also 5 for bus status other than 1-8 |
-| B.5.5 | Send command (up to 128 bytes, with ATN), data_out = data_in | ok? | One with TCT answers 17 and sends nothing, as pass control. The commands sent are followed to know who is addressed; while an instrument is, USBTMC, raw 5025 and Prologix wait (as for an open message). Other VXI-11 links aren't held off (their calls re-address the bus, as on an E5810), and a serial poll ends it |
+| B.5.5 | Send command (up to 128 bytes, with ATN), data_out = data_in | ok? | One with TCT answers 17 and sends nothing, as pass control. The commands sent are followed to know who is addressed; while an instrument is, USBTMC, raw 5025 and Prologix wait (as for an open message). Other VXI-11 links aren't held off (their calls re-address the bus, as on an E5810), and a serial poll ends it. docmd also gets through while a device link has left a message open, so a client can always unaddress or clear the bus |
 | B.5.6, table B.2 | Bus status | ok | REN, SRQ and NDAC read now; system controller and controller in charge always 1; talker and listener from the commands sent; the bus address |
 | B.5.7, B.5.8 | ATN, REN control | ok | ATN set as a bus job; true lasts until the next bus job, which sets it as it needs (the unplug check leaves it alone). REN false lasts for later VXI-11 calls until device_remote or REN true (other front ends may set it) |
 | B.5.9 | Pass control | open | Answers 17 without bus action: the firmware can't take control back |
@@ -77,8 +77,8 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | B.5.11 | IFC, empty data_out | ok | Ends any addressing left |
 | B.3.1-B.3.4 | Link, lock and abort handled in the gateway | ok | Aborting a running job resets the bus with IFC |
 | B.4.1, B.4.3 | write = SEND, read = RECEIVE | ok? | UNT, MTA, UNL, LAD; UNL, MLA, TAD |
-| B.4.5, B.4.7, B.4.9, B.4.11, B.4.16 | clear, trigger, remote, local, readstb as IEEE 488.2 sequences | ok? | All start with UNL now |
-| B.4.13-B.4.15 | SRQ to the client | ok | On the SRQ line's FALSE to TRUE edge (polled each main-loop pass), also an edge another front end's serial poll cleared between two passes (`gpib_rqs_count()`), when a link is enabled (from disabled) while SRQ is already true, and when the channel comes up for links enabled before it while SRQ is true; nothing else. An SRQ that a poll clears and the instrument raises again within one main-loop pass is not reported (counting it would send duplicates for instruments slow to drop SRQ) |
+| B.4.5, B.4.7, B.4.9, B.4.11, B.4.16 | clear, trigger, remote, local, readstb as IEEE 488.2 sequences | ok | 488.2 16.2.9.1, .19.1, .12, .10.1 (each SEND SETUP: MTA, UNL, LAD), .18 (UNL, MLA, SPE, TAD, byte, SPD, UNT); the trailing UNL is allowed ("DIO lines may be left in any state"). The MTA untalks a talker another link left addressed |
+| B.4.13-B.4.15 | SRQ to the client | ok | On the SRQ line's FALSE to TRUE edge (polled each main-loop pass), also an edge another front end's serial poll cleared between two passes (`gpib_rqs_count()`; not the poll that clears an SRQ already reported, which a slow instrument drops before the poll ends), when a link is enabled (from disabled) while SRQ is already true; nothing else (B.4.15), so no event when a channel comes up with SRQ already true (v0.4.0 sent one), nor for a new handle on a link already enabled. An SRQ that a poll clears and the instrument raises again within one main-loop pass is not reported (counting it would send duplicates for instruments slow to drop SRQ) |
 | B.5.2 | docmd on a device link: 8 | ok | |
 
 ## VXI-11.3 (the `inst0` alias)
@@ -109,10 +109,9 @@ as above. Until the instrument search ends, `inst0` is refused (3) and other cal
 1. Pass control (V11.2 B.5.9): refused with 17. Interface links and docmd are checked on the simulated bus and
    with python-vxi11's InterfaceDevice; a vendor driver (Keysight Connection Expert's remote GPIB interface) not yet.
 2. Secondary addresses 7-30 (gpib-core's address byte holds 0-6).
-3. Judgment calls: tie the abort connection to its core connection (B.4.5); destroy_link of a link mid-message
-   unaddresses the instrument (B.6.11).
+3. Judgment call: destroy_link of a link mid-message unaddresses the instrument (B.6.11).
 4. Owner decisions: links per connection rather than in total; more connections.
 5. The interrupt channel with a VISA that uses it (NI or Keysight on Windows) and a real instrument's SRQ.
-6. Needs the IEEE 488.2-1992 (IEC 60488-2:2004) text (§15, §16.2.4, .7, .8, .9.1, .10.1, .12, .18, .19.1) to settle the "ok?" rows:
-   whether each sequence starts with the controller's talk address, whether the extra UNT before MTA and the
-   UNL/UNT after an END write are allowed, and §15's power-on IFC and handshake timeout.
+6. IEEE 488.2-1992 (now in `docs/specs/`): the B.4.5-B.4.16 sequences are settled (2026-12-20); still to check:
+   whether the extra UNT before MTA and the UNL/UNT after an END write are allowed (16.2.4), and §15's power-on
+   IFC and handshake timeout.

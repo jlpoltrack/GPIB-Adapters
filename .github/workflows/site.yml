@@ -1,0 +1,64 @@
+name: Web flasher only
+
+# Run by hand (gh workflow run site.yml): deploys main's web flasher with the latest release's firmware files, for a
+# page change that needs no firmware release. A v* tag deploys through pages.yml.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Latest release's firmware into the site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(gh release view --json tagName --jq .tagName)
+          date=$(gh release view "$v" --json publishedAt --jq '.publishedAt[:10]')
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$v" --jq .sha)
+          stm32="USBGPIB-STM32-$v.bin"
+          wch="LANGPIB-WCH-$v.dfu"
+          dir="$GITHUB_WORKSPACE/USBGPIB-STM32/web/public/firmware"
+          mkdir -p "$dir"
+          gh release download "$v" --dir "$dir" --pattern "$stm32" --pattern "$wch"
+          printf '{"version":"%s","commit":"%s","date":"%s","files":{"stm32":"%s","wch":"%s"}}\n' \
+            "$v" "$sha" "$date" "$stm32" "$wch" > "$dir/info.json"
+          # the image tests also check these real files
+          echo "STM32_BIN=$dir/$stm32" >> "$GITHUB_ENV"
+          echo "WCH_DFU=$dir/$wch" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: USBGPIB-STM32/web/package-lock.json
+      - name: Web app
+        working-directory: USBGPIB-STM32/web
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: USBGPIB-STM32/web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -36,4 +36,4 @@ plug, window, screwless bottom and print settings) on the 7 mm shorter board, so
 
 ## Fit test
 Before the full print, the generator can write two cut-down test pieces (`fit-test/`: USB-C corner, right snap and
-prong boss; `fit-test-back/`: LED tube, back snap), each with a `README.md` checklist.
+prong boss; `fit-test-led/`: LED tube, west post, left snap), each with a `README.md` checklist.

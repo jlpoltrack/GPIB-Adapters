@@ -163,6 +163,12 @@ static void test_commands(void)
 	assert(cmd("autoid slow", NULL) == 0 && settings.autoid == AUTOID_SLOW);
 	assert(cmd("autoid slowest", NULL) == 0 && settings.autoid == AUTOID_SLOWEST);
 	assert(cmd("autoid?", r) == 7 && !strcmp(r, "slowest"));
+	assert(cmd("autoid quiet 12", NULL) == 0 && settings.autoid == AUTOID_QUIET && settings.gpib_addr == 12);
+	assert(cmd("autoid?", r) == 8 && !strcmp(r, "quiet 12"));
+	assert(cmd("autoid quiet 31", NULL) == 0 && settings.gpib_addr == 12); /* out of range: unchanged */
+	gpib_addr = 4;
+	assert(cmd("autoid quiet", NULL) == 0 && settings.gpib_addr == 4); /* the current address */
+	assert(cmd("autoid?", r) == 7 && !strcmp(r, "quiet 4"));
 	assert(cmd("0001", NULL) == 0 && settings.autoid == AUTOID_OFF);
 	assert(cmd("0101", NULL) == 0 && settings.read_term == '\n' && instr_get_readterm() == '\n');
 
@@ -180,6 +186,23 @@ static void test_commands(void)
 	assert(cmd("bogus", NULL) == 0);
 }
 
+/* Quiet: no addressing, no *IDN?, the instrument at the saved address; without a valid one it searches, silently */
+static void test_quiet(void)
+{
+	setup(false);
+	sim_dev_t *d = sim_add(3, -1);
+	d->on_message = answer_idn;
+	assert(settings_quiet(9) && !settings_quiet(0) && !settings_quiet(31) && settings.gpib_addr == 9);
+	assert(instr_startup(idle) && instr_ready() && (gpib_addr == 9) && (s_led == LED_ON));
+	assert(!strcmp(instr_id(), "GPIB_09_0123456789ABCDEF01234567") && !d->ncmds && !d->messages);
+
+	setup(false);
+	d = sim_add(3, -1);
+	d->on_message = answer_idn;
+	settings.autoid = AUTOID_QUIET; /* no address: as auto-ID off */
+	assert(instr_startup(idle) && (gpib_addr == 3) && !d->messages);
+}
+
 int main(void)
 {
 	test_idn();
@@ -189,6 +212,7 @@ int main(void)
 	test_bus_lost_while_searching();
 	test_waits_for_bus();
 	test_commands();
+	test_quiet();
 	puts("instr: all tests passed");
 	return 0;
 }

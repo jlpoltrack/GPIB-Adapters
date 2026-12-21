@@ -186,7 +186,7 @@ static void send_data(bool final)
 
 /* --- commands --------------------------------------------------------------------------------------- */
 
-static const char *const s_autoid_names[] = { "on", "off", "slow", "slower", "slowest" };
+static const char *const s_autoid_names[AUTOID_MODES] = { "on", "off", "slow", "slower", "slowest", "quiet" };
 
 static void cmd_scan(void)
 {
@@ -340,11 +340,22 @@ static void command(char *line)
 	} else if (!strcmp(c, "err")) {
 		cmd_err();
 	} else if (!strcmp(c, "autoid")) {
-		if (argc == 1) {
-			reply(s_autoid_names[(settings.autoid < 5) ? settings.autoid : 0]);
+		if ((argc == 1) && (settings.autoid == AUTOID_QUIET)) {
+			put("quiet ");
+			reply_uint(settings.gpib_addr);
 			return;
 		}
-		for (uint8_t i = 0; i < 5; i++)
+		if (argc == 1) {
+			reply(s_autoid_names[(settings.autoid < AUTOID_MODES) ? settings.autoid : 0]);
+			return;
+		}
+		if (!strcmp(argv[1], "quiet")) { /* ++autoid quiet [address]: default the current one */
+			a = addr();
+			if (((argc > 2) && (!parse_uint(argv[2], &v) || (v > 30) || !(a = (uint8_t)v))) || !settings_quiet(a))
+				reply("quiet needs an address 1-30");
+			return;
+		}
+		for (uint8_t i = 0; i < AUTOID_QUIET; i++)
 			if (!strcmp(argv[1], s_autoid_names[i])) {
 				settings.autoid = i;
 				settings_changed();
