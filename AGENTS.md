@@ -155,6 +155,9 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
   links its device_abort calls named, else by client address, waiting for the last candidate.** Reason: B.4.5 requires
   the close, and nothing on the wire ties the two before the first device_abort; a wrong guess would cut a live
   client's abort channel (outside conformance test, 2026-12-19).
+- **gpib-core VXI-11: rules that name an IEEE 488.2 control sequence (VXI-11.2 B.4.x) are checked against 488.2
+  §16.2 itself, which `docs/specs/` lacks: ask the owner for it.** Reason: device_remote sent SET RWLS without its LLO,
+  leaving the instrument in REMS, and the conformance table marked it ok (hb020/ieee488_device, 2026-12-20).
 - **Test builds for the web flasher go through the `test-builds` branch, read from raw.githubusercontent.com.** Reason:
   release assets and CI artifacts send no CORS header, so the page can't fetch them; the page itself deploys only from
   `main` or a `v*` tag, so a flasher change must reach `main` first (2026-12-17).

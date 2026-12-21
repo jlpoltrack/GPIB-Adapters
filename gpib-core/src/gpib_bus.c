@@ -123,9 +123,10 @@ static void compile(gpib_job_t *j)
 	case GPIB_OP_LLO:
 		add(j, LLO);
 		break;
-	case GPIB_OP_REMOTE: /* the caller asserts REN */
+	case GPIB_OP_REMOTE: /* the caller asserts REN; LLO while addressed makes it RWLS, not REMS (IEEE 488.2 16.2.12) */
 		add(j, UNL);
 		add_addr(j, LAG);
+		add(j, LLO);
 		add(j, UNL);
 		break;
 	case GPIB_OP_UNADDRESS:

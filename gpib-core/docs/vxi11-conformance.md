@@ -44,7 +44,7 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | B.6.31-B.6.38 | readstb | ok | Serial poll as a priority job with its own job slot |
 | B.6.39-B.6.46 | trigger | ok | UNL, LAD, GET, UNL |
 | B.6.47-B.6.54 | clear | ok | UNL, LAD, SDC, UNL, 150 ms |
-| B.6.55-B.6.62 | remote | ok | SET RWLS: REN, UNL, LAD, UNL |
+| B.6.55-B.6.62 | remote | ok | SET RWLS: REN, UNL, LAD, LLO, UNL (LLO missing before 2026-12-20, found by hb020/ieee488_device) |
 | B.6.63-B.6.70 | local | ok | UNL, LAD, GTL, 100 ms, UNL |
 | B.6.71-B.6.77 | lock: 11 if this link has it; waitlock; abortable; freed with the connection | ok | Taking a lock ends another link's message left open on that device |
 | B.6.78-B.6.81 | unlock: 0, 4, 12 | ok | |

@@ -629,8 +629,8 @@ static void test_control(void)
 	assert(generic(c, CLEAR, lid, NULL) == 0 && d->sdc == 1);
 	assert(generic(c, LOCAL, lid, NULL) == 0 && d->gtl == 1);
 	d->ncmds = 0;
-	assert(generic(c, REMOTE, lid, NULL) == 0); /* SET RWLS: the instrument is listen-addressed */
-	assert(d->ncmds == 3 && d->cmds[0] == 0x3F && d->cmds[1] == 0x25 && d->cmds[2] == 0x3F);
+	assert(generic(c, REMOTE, lid, NULL) == 0 && d->llo == 1); /* SET RWLS: LLO while listen-addressed */
+	assert(d->ncmds == 4 && d->cmds[0] == 0x3F && d->cmds[1] == 0x25 && d->cmds[2] == 0x11 && d->cmds[3] == 0x3F);
 
 	uint16_t n0 = d->ncmds;
 	assert(docmd(c, lid, 0x020010, true, 0, "", 0) == 8 && d->ncmds == n0); /* a device link (VXI-11.2 B.5.2) */
