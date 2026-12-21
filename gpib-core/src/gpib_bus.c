@@ -13,6 +13,7 @@
 #define P_COMMANDS      0x105 /* job->buf sent with ATN */
 #define P_IFC           0x106
 #define P_ATN           0x107
+#define P_REN           0x108 /* REN true, after it has been false 100 ms (IEEE 488.2 16.2.11.1) */
 #define P_DELAY(ms)     (0x200 | (ms))
 
 #define UNL 0x3F
@@ -56,6 +57,7 @@ static bool         s_lacs, s_tacs;      /* the controller is addressed to liste
 static uint8_t      s_q[5], s_nq, s_iq;  /* command bytes of the current step */
 static enum { IF_NONE, IF_CMD, IF_TX, IF_RX } s_inflight;
 static bool         s_delaying;
+static uint32_t     s_ren_off;           /* when REN went false */
 static uint32_t     s_delay_end;
 static gpib_phase_t s_phase;
 static gpib_error_t s_error;
@@ -71,6 +73,14 @@ static void add_addr(gpib_job_t *j, uint8_t group)
 	add(j, group | (j->addr & 0x1F));
 	if (j->addr >> 5)
 		add(j, SCG | ((j->addr >> 5) - 1));
+}
+
+/* IEEE 488.2 16.2.2 SEND SETUP: MTA, UNL, the listener */
+static void add_setup(gpib_job_t *j)
+{
+	add(j, TAG | s_my);
+	add(j, UNL);
+	add_addr(j, LAG);
 }
 
 static void compile(gpib_job_t *j)
@@ -99,23 +109,20 @@ static void compile(gpib_job_t *j)
 		add(j, SPD);
 		add(j, UNT);
 		break;
-	/* addressed commands start with UNL, so no other listener acts on them (IEEE 488.2 16.2, VXI-11.2 B.4) */
+	/* addressed commands start with SEND SETUP, so no other listener acts on them (IEEE 488.2 16.2, VXI-11.2 B.4) */
 	case GPIB_OP_SDC: /* the delays are not in the NI adapter, but instruments with NI chipsets need them */
-		add(j, UNL);
-		add_addr(j, LAG);
+		add_setup(j);
 		add(j, SDC);
 		add(j, UNL);
 		add(j, P_DELAY(150));
 		break;
 	case GPIB_OP_GET:
-		add(j, UNL);
-		add_addr(j, LAG);
+		add_setup(j);
 		add(j, GET);
 		add(j, UNL);
 		break;
 	case GPIB_OP_GTL:
-		add(j, UNL);
-		add_addr(j, LAG);
+		add_setup(j);
 		add(j, GTL);
 		add(j, P_DELAY(100));
 		add(j, UNL);
@@ -123,9 +130,9 @@ static void compile(gpib_job_t *j)
 	case GPIB_OP_LLO:
 		add(j, LLO);
 		break;
-	case GPIB_OP_REMOTE: /* the caller asserts REN; LLO while addressed makes it RWLS, not REMS (IEEE 488.2 16.2.12) */
-		add(j, UNL);
-		add_addr(j, LAG);
+	case GPIB_OP_REMOTE: /* IEEE 488.2 16.2.12 SET RWLS: LLO while addressed makes it RWLS, not REMS */
+		add(j, P_REN);
+		add_setup(j);
 		add(j, LLO);
 		add(j, UNL);
 		break;
@@ -464,6 +471,15 @@ static int advance(gpib_job_t *j)
 		phy_atn(j->len != 0);
 		s_atn_held = j->len != 0;
 		return A_MORE;
+	case P_REN:
+		if (!phy_ren_asserted() && ((board_millis() - s_ren_off) <= 100u)) {
+			s_delay_end = s_ren_off + 101u;
+			s_delaying = true;
+			return A_MORE;
+		}
+		j->pc++;
+		phy_ren(true);
+		return A_MORE;
 	}
 	return A_DONE;
 }
@@ -609,6 +625,8 @@ void gpib_ifc(void)
 
 void gpib_ren(bool asserted)
 {
+	if (!asserted && phy_ren_asserted())
+		s_ren_off = board_millis();
 	phy_ren(asserted);
 }
 

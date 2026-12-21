@@ -1069,7 +1069,8 @@ static bool start_job(vxi_conn_t *c)
 		j->len = (uint16_t)((c->cmd == CMD_SEND) ? c->wlen : (c->cmd == CMD_ATN) ? (c->dval != 0) : 0);
 		break;
 	}
-	gpib_ren(s_ren);
+	if (c->proc != DEVICE_REMOTE) /* remote's job sets REN itself, after 100 ms false (IEEE 488.2 16.2.11.1) */
+		gpib_ren(s_ren);
 	if (c->proc == DEVICE_READSTB)
 		return gpib_submit_priority(j);
 	if (!gpib_submit(j, GPIB_OWNER_VXI))

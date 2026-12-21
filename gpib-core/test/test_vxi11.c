@@ -625,12 +625,12 @@ static void test_control(void)
 	assert(generic(c, READSTB, lid, &stb) == 0 && stb == 0x42);
 	d->ncmds = 0;
 	assert(generic(c, TRIGGER, lid, NULL) == 0 && d->get == 1);
-	assert(d->ncmds == 4 && d->cmds[0] == 0x3F && d->cmds[1] == 0x25 && d->cmds[2] == 0x08); /* UNL first */
+	assert(d->ncmds == 5 && d->cmds[0] == 0x40 && d->cmds[1] == 0x3F && d->cmds[2] == 0x25 && d->cmds[3] == 0x08);
 	assert(generic(c, CLEAR, lid, NULL) == 0 && d->sdc == 1);
 	assert(generic(c, LOCAL, lid, NULL) == 0 && d->gtl == 1);
 	d->ncmds = 0;
 	assert(generic(c, REMOTE, lid, NULL) == 0 && d->llo == 1); /* SET RWLS: LLO while listen-addressed */
-	assert(d->ncmds == 4 && d->cmds[0] == 0x3F && d->cmds[1] == 0x25 && d->cmds[2] == 0x11 && d->cmds[3] == 0x3F);
+	assert(d->ncmds == 5 && d->cmds[0] == 0x40 && d->cmds[1] == 0x3F && d->cmds[2] == 0x25 && d->cmds[3] == 0x11);
 
 	uint16_t n0 = d->ncmds;
 	assert(docmd(c, lid, 0x020010, true, 0, "", 0) == 8 && d->ncmds == n0); /* a device link (VXI-11.2 B.5.2) */
@@ -1117,8 +1117,10 @@ static void test_interface(void)
 
 	/* REN control (B.5.8): off for later calls too, until device_remote */
 	assert(docmd(c, li, 0x020003, true, 2, "\0\0", 2) == 0 && s_dout_len == 2 && bus_status(c, li, 1) == 0);
+	uint32_t t0 = board_millis();
 	assert(write_end(c2, lb, "Y\n") == 0 && !gpib_ren_asserted());
 	assert(generic(c2, REMOTE, lb, NULL) == 0 && gpib_ren_asserted());
+	assert((board_millis() - t0) >= 100); /* REN false 100 ms first (IEEE 488.2 16.2.11.1) */
 
 	/* ATN control (B.5.7); IFC (B.5.11) ends the hold, no data_out; pass control: the adapter stays in charge */
 	assert(docmd(c, li, 0x020002, true, 2, "\0\1", 2) == 0 && s_dout_len == 2 && s_dout[1] == 1);
@@ -1412,7 +1414,7 @@ static void test_review(void)
 	char data[64];
 	uint32_t reason = 0, err = 99;
 
-	/* a device link's clear (UNL, no UNT) leaves an interface link's talker, and its hold, in place */
+	/* a device link's clear sends MTA (IEEE 488.2 16.2.2), which untalks an interface link's talker and ends its hold */
 	setup();
 	sim_dev_t *a = sim_add(5, -1);
 	sim_add(6, -1);
@@ -1420,7 +1422,8 @@ static void test_review(void)
 	uint32_t li = link_ok(c, "gpib0"), lb = link_ok(c2, "gpib0,6");
 	sim_answer(a, "42\n", true);
 	assert(gpib_cmds(c, li, "\x3F\x20\x45") == 0); /* UNL MLA TAD 5 */
-	assert(generic(c2, CLEAR, lb, NULL) == 0);
+	assert(generic(c2, CLEAR, lb, NULL) == 0 && !gpib_holds_bus(GPIB_OWNER_VXI));
+	assert(gpib_cmds(c, li, "\x3F\x20\x45") == 0);
 	send_read(c, li, 100, 2000, -1);
 	assert(read_reply(c, data, &reason) == 0 && !strcmp(data, "42\n"));
 

@@ -25,7 +25,7 @@ typedef enum {
 	GPIB_OP_UNADDRESS, /* UNL + UNT, ends a message cut short */
 	GPIB_OP_LISTEN_ONLY, /* READ without addressing: capture an instrument in talk-only mode (plotter output) */
 	GPIB_OP_TALK_ONLY,   /* WRITE without addressing: to listen-only devices (printers, plotters) */
-	GPIB_OP_REMOTE,    /* listen-address the instrument with REN true (IEEE 488.2 SET RWLS) */
+	GPIB_OP_REMOTE,    /* IEEE 488.2 SET RWLS: REN, the instrument listens, LLO */
 	/* for VXI-11 interface links; addressing left by COMMAND holds the bus like an open message */
 	GPIB_OP_COMMAND,   /* len bytes from buf sent with ATN (IEEE 488.2 SEND COMMAND) */
 	GPIB_OP_DCL,       /* device clear, all instruments */

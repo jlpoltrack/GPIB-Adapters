@@ -42,10 +42,10 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | B.6.23 | read ends on END, requestSize (0: no bus action), term char, full buffer | ok | |
 | B.6.24-B.6.30 | read errors and partial data | ok | |
 | B.6.31-B.6.38 | readstb | ok | Serial poll as a priority job with its own job slot |
-| B.6.39-B.6.46 | trigger | ok | UNL, LAD, GET, UNL |
-| B.6.47-B.6.54 | clear | ok | UNL, LAD, SDC, UNL, 150 ms |
-| B.6.55-B.6.62 | remote | ok | SET RWLS: REN, UNL, LAD, LLO, UNL (LLO missing before 2026-12-20, found by hb020/ieee488_device) |
-| B.6.63-B.6.70 | local | ok | UNL, LAD, GTL, 100 ms, UNL |
+| B.6.39-B.6.46 | trigger | ok | MTA, UNL, LAD, GET, UNL |
+| B.6.47-B.6.54 | clear | ok | MTA, UNL, LAD, SDC, UNL, 150 ms |
+| B.6.55-B.6.62 | remote | ok | SET RWLS: REN (after 100 ms false), MTA, UNL, LAD, LLO, UNL (LLO missing before 2026-12-20, found by hb020/ieee488_device) |
+| B.6.63-B.6.70 | local | ok | MTA, UNL, LAD, GTL, 100 ms, UNL |
 | B.6.71-B.6.77 | lock: 11 if this link has it; waitlock; abortable; freed with the connection | ok | Taking a lock ends another link's message left open on that device |
 | B.6.78-B.6.81 | unlock: 0, 4, 12 | ok | |
 | B.6.82-B.6.92 | create/destroy_intr_chan | ok | TCP only: 8 for UDP, other families, a progNum other than 0x0607B1 or a progVers other than 1; 29 if one exists; 6 if the connection fails or takes over 3 s (also for hostAddr 0 or port 0); the connection goes to the client's own address whatever hostAddr says (no connections to other hosts on a client's word; also suits multi-homed clients); destroy 0, or 6 with none (also once the client closed it) |
@@ -77,7 +77,7 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | B.5.11 | IFC, empty data_out | ok | Ends any addressing left |
 | B.3.1-B.3.4 | Link, lock and abort handled in the gateway | ok | Aborting a running job resets the bus with IFC |
 | B.4.1, B.4.3 | write = SEND, read = RECEIVE | ok? | UNT, MTA, UNL, LAD; UNL, MLA, TAD |
-| B.4.5, B.4.7, B.4.9, B.4.11, B.4.16 | clear, trigger, remote, local, readstb as IEEE 488.2 sequences | ok? | All start with UNL now |
+| B.4.5, B.4.7, B.4.9, B.4.11, B.4.16 | clear, trigger, remote, local, readstb as IEEE 488.2 sequences | ok | 488.2 16.2.9.1, .19.1, .12, .10.1 (each SEND SETUP: MTA, UNL, LAD), .18 (UNL, MLA, SPE, TAD, byte, SPD, UNT); the trailing UNL is allowed ("DIO lines may be left in any state"). The MTA untalks a talker another link left addressed |
 | B.4.13-B.4.15 | SRQ to the client | ok | On the SRQ line's FALSE to TRUE edge (polled each main-loop pass), also an edge another front end's serial poll cleared between two passes (`gpib_rqs_count()`; not the poll that clears an SRQ already reported, which a slow instrument drops before the poll ends), when a link is enabled (from disabled) while SRQ is already true; nothing else (B.4.15), so no event when a channel comes up with SRQ already true (v0.4.0 sent one), nor for a new handle on a link already enabled. An SRQ that a poll clears and the instrument raises again within one main-loop pass is not reported (counting it would send duplicates for instruments slow to drop SRQ) |
 | B.5.2 | docmd on a device link: 8 | ok | |
 
@@ -112,6 +112,6 @@ as above. Until the instrument search ends, `inst0` is refused (3) and other cal
 3. Judgment call: destroy_link of a link mid-message unaddresses the instrument (B.6.11).
 4. Owner decisions: links per connection rather than in total; more connections.
 5. The interrupt channel with a VISA that uses it (NI or Keysight on Windows) and a real instrument's SRQ.
-6. Needs the IEEE 488.2-1992 (IEC 60488-2:2004) text (§15, §16.2.4, .7, .8, .9.1, .10.1, .12, .18, .19.1) to settle the "ok?" rows:
-   whether each sequence starts with the controller's talk address, whether the extra UNT before MTA and the
-   UNL/UNT after an END write are allowed, and §15's power-on IFC and handshake timeout.
+6. IEEE 488.2-1992 (now in `docs/specs/`): the B.4.5-B.4.16 sequences are settled (2026-12-20); still to check:
+   whether the extra UNT before MTA and the UNL/UNT after an END write are allowed (16.2.4), and §15's power-on
+   IFC and handshake timeout.

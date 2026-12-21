@@ -103,7 +103,7 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
   `imageVersion`, its tests check the format). Reason: owner (2026-11-29; X.Y.Z everywhere 2026-12-03); nothing (web
   flasher, dapboot, tools) compares versions.
 - **gpib-core VXI-11: check behaviour against the specs in `gpib-core/docs/specs/`** (VXI-11 rev 1.0, VXI-11.1/.2/.3,
-  VPP-4.3, Keysight E5810 user's guide; local only, git-ignored), code comments cite their rule numbers, and a change
+  IEEE 488.2-1992, VPP-4.3, Keysight E5810 user's guide; local only, git-ignored), code comments cite their rule numbers, and a change
   updates `gpib-core/docs/vxi11-conformance.md`. Reason: an outside conformance review (2026-12-07) found error codes
   and timings that had been written from memory; the rule-by-rule check then found nine more.
 - **gpib-core: a front end that runs before `instr_startup()` ends must not submit bus jobs** (VXI-11 uses
@@ -156,7 +156,7 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
   the close, and nothing on the wire ties the two before the first device_abort; a wrong guess would cut a live
   client's abort channel (outside conformance test, 2026-12-19).
 - **gpib-core VXI-11: rules that name an IEEE 488.2 control sequence (VXI-11.2 B.4.x) are checked against 488.2
-  §16.2 itself, which `docs/specs/` lacks: ask the owner for it.** Reason: device_remote sent SET RWLS without its LLO,
+  §16.2 itself (`docs/specs/IEEE-488.2-1992.pdf`, from hb020/ieee488_device's `docs/`).** Reason: device_remote sent SET RWLS without its LLO,
   leaving the instrument in REMS, and the conformance table marked it ok (hb020/ieee488_device, 2026-12-20).
 - **Test builds for the web flasher go through the `test-builds` branch, read from raw.githubusercontent.com.** Reason:
   release assets and CI artifacts send no CORS header, so the page can't fetch them; the page itself deploys only from
