@@ -183,3 +183,5 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
   (`px_addr_hi`, 2026-12-22).
 - **gpib-core: run `web_screenshots.sh` and `vxi11_check.py`'s host server one after the other.** Reason: `vxi11_host`'s
   `-p`/`-w` move only the portmapper and web ports; the others are fixed and clash (2026-12-22).
+- **gpib-core: the scans (`/bus`, `++scan`) list primary addresses only; don't add a secondary-address search.** Reason:
+  owner (2026-12-22); few instruments need one, and commands take the address directly (`5,1`).
