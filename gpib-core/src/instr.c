@@ -11,7 +11,7 @@
 
 _Static_assert(INSTR_ID_MAX < SETTINGS_ID_LEN, "settings.id holds the ID string and its NUL");
 
-uint8_t gpib_addr = 1;
+uint16_t gpib_addr = 1;
 
 static char    s_id[INSTR_ID_MAX + 1];
 static bool    s_ready;
@@ -194,7 +194,7 @@ bool instr_startup(void (*idle)(void))
 	if (autoid != AUTOID_OFF) {
 		uint8_t prevaddr = settings.gpib_addr;
 		if (identify_device()) { /* got an ID string: cache it with its address */
-			settings.gpib_addr = gpib_addr;
+			settings.gpib_addr = (uint8_t)gpib_addr; /* the search finds secondary address 0 at most: fits */
 			memset(settings.id, 0, sizeof(settings.id));
 			memcpy(settings.id, s_id, strlen(s_id));
 			settings_changed();
@@ -248,7 +248,7 @@ static bool word_command(const uint8_t *cmd, uint16_t len, uint8_t *resp, uint8_
 		unsigned a = 0;
 		for (const char *d = (argc > 2) ? argv[2] : ""; (*d >= '0') && (*d <= '9') && (a < 100); d++)
 			a = a * 10u + (unsigned)(*d - '0');
-		settings_quiet((argc > 2) ? (uint8_t)((a < 100) ? a : 0) : gpib_addr);
+		settings_quiet((argc > 2) ? (uint16_t)((a < 100) ? a : 0) : gpib_addr);
 		return true;
 	}
 	if (!argc || strcmp(argv[0], "net"))

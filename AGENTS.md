@@ -177,3 +177,9 @@ with its scope and reason; delete lessons whose reason no longer holds. Enclosur
   (2026-12-21).
 - **gpib-core: `tools/web_screenshots.sh` regenerates `LANGPIB-WCH/docs/web/` from the host server (`vxi11_host -b`:
   instruments at 5, 6 and 14); rerun it when the page changes.** Reason: the README shows them (2026-12-21).
+- **gpib-core GPIB addresses are `uint16_t` (`GPIB_ADDR(pad, sad)`, secondary 0-30); a new `settings_t` field starts at
+  or after the previous struct's `sizeof`, not in its tail padding.** Reason: a `uint8_t` cuts secondary addresses above
+  6 without a warning; older firmware saves its padding, so after a downgrade and update a field there comes back stale
+  (`px_addr_hi`, 2026-12-22).
+- **gpib-core: run `web_screenshots.sh` and `vxi11_check.py`'s host server one after the other.** Reason: `vxi11_host`'s
+  `-p`/`-w` move only the portmapper and web ports; the others are fixed and clash (2026-12-22).

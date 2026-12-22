@@ -24,7 +24,7 @@ typedef struct {
 	uint8_t gpib_addr;      /* address the cached ID string belongs to; AUTOID_QUIET: the instrument's */
 	char    id[SETTINGS_ID_LEN];
 	/* Prologix port (++savecfg) */
-	uint8_t  px_addr;        /* SETTINGS_NO_ADDR: the instrument autoid found */
+	uint8_t  px_addr;        /* bits 0-7 (px_addr_hi: the rest); SETTINGS_NO_ADDR: the instrument autoid found */
 	uint8_t  px_auto, px_eoi, px_eos, px_eot_enable, px_eot_char;
 	uint16_t px_read_tmo_ms;
 	uint8_t  usb_mode;       /* USB_MODE_* */
@@ -34,6 +34,7 @@ typedef struct {
 	char     net_name[24];   /* hostname and mDNS name; empty: the board's own (langpib-XXXX) */
 	char     update_pw[33];  /* firmware update over the network (http.c); empty: open. Set from USB only */
 	char     vxi_intf[16];   /* VXI-11 interface name accepted besides gpib0 and inst0 (like the E5810's); empty: none */
+	uint16_t px_addr_hi;     /* 16 bits: a byte would sit in the padding that v0.5.0 saves without knowing it */
 } settings_t;
 
 extern settings_t settings;
@@ -42,7 +43,7 @@ void settings_init(void);
 void settings_changed(void); /* schedules a write once changes have settled */
 void settings_task(void);
 void settings_flush(void);   /* writes pending changes now */
-bool settings_quiet(uint8_t addr); /* AUTOID_QUIET with the instrument at addr (1-30); false if out of range */
+bool settings_quiet(uint16_t addr); /* AUTOID_QUIET with the instrument at addr (1-30); false if out of range */
 bool settings_quiet_addr_ok(void); /* AUTOID_QUIET's address is one settings_quiet() accepts */
 
 #endif /* SETTINGS_H_ */

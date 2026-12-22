@@ -9,7 +9,7 @@
 
 /* --- fakes -------------------------------------------------------------------------------------------- */
 
-uint8_t gpib_addr = 5;
+uint16_t gpib_addr = 5;
 static bool s_ready = true;
 bool instr_ready(void) { return s_ready; }
 
@@ -79,6 +79,11 @@ static void test_send(void)
 
 	assert(webbus_send(9, "*IDN?", true));
 	assert(run()->status == WB_NO_LISTENER);
+
+	sim_dev_t *s = sim_add(9, 12);
+	s->on_message = answer_volt;
+	assert(webbus_send(GPIB_ADDR(9, 12), "V?", true) && !strcmp(run()->reply, "+1.25E-3\n"));
+	assert(webbus_send(GPIB_ADDR(9, 13), "V?", true) && (run()->status == WB_NO_LISTENER));
 }
 
 /* an answer longer than the buffer (an ID's 64 bytes): kept to its size, the talker unaddressed, the bus free */

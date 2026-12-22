@@ -168,7 +168,7 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
 - **VXI-11** (gpib-core `vxi11.c`; specs VXI-11, VXI-11.2): portmapper on TCP and UDP 111 (NULL, GETPORT, DUMP:
   `rpcinfo -p <ip>`), core on 9010 (also reachable without the portmapper), abort on 9011. Listens from start-up;
   until the instrument search ends, calls wait for the bus (their io_timeout runs) and `inst0` is refused. Device
-  names `inst0` (the instrument found at start-up) and `<interface>,PAD[,SAD]` (SAD 0-6, or 96-102), the interface
+  names `inst0` (the instrument found at start-up) and `<interface>,PAD[,SAD]` (SAD 0-30, or 96-126), the interface
   being `gpib0`, `gpib`, `hpib`/`hpibN`, `inst0` (R&S VISA) or the one set with `net vxi` (the E5810's configurable
   name); up to 16 links, 6 TCP connections, a vanished client dropped after ~45 s (keepalive); an infinite io_timeout is 120 s, as on the E5810. SRQ
   events (VISA `VI_EVENT_SERVICE_REQ`): the interrupt channel connects back to the client (TCP only), and every link
@@ -200,8 +200,8 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
     or REN pulse; the power-up IFC remains), as `++autoid`; invalid
     values are refused with a message, nothing changes), and the firmware update form (`POST /update`, below; a password field only once one is set). While the
     instrument search runs, "Searching for an instrument" in place of the instrument and VISA strings.
-  - `/bus` (gpib-core `webbus.c`): scan addresses 1-30 for listeners, optionally asking each `*IDN?`, and send one
-    command to an address (Write, or Query, which reads the reply: up to 512 bytes, to LF or EOI). The jobs run as
+  - `/bus` (gpib-core `webbus.c`): scan addresses 1-30 for listeners (primary addresses only), optionally asking each `*IDN?`,
+    and send one command to an address, `5` or with a secondary address `5,1` (Write, or Query, which reads the reply: up to 512 bytes, to LF or EOI). The jobs run as
     their own bus owner while the main loop goes on; one action at a time for the whole server, given up if its
     connection closes. A query keeps the bus from its write to its read. Refused while the instrument search runs; a
     job still waiting after 5 s behind another client's open message gives up as "busy". VXI-11 device locks are not

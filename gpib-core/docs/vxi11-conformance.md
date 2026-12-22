@@ -35,7 +35,7 @@ Status: **ok**; **open** (not done, see the end); **n.a.**; **ok?** (fits the VX
 | B.6.3-B.6.6 | create_link: unique lid (never 0), maxRecvSize 1024, abort port; 9 when out of links | ok | 16 links shared by all connections |
 | B.6.7 | Lock wait up to lock_timeout, else 11 and no link | ok | |
 | B.6.8, Obs B.6.2 | create_link doesn't touch the device; can't be aborted | ok | |
-| Table B.4 | Errors 1, 3, 9, 11, 21 | ok | 21 for addresses that can't exist (pad > 30, sad > 30, or the adapter's own: 0 unless docmd set another); 3 for unknown names and SAD 7-30 |
+| Table B.4 | Errors 1, 3, 9, 11, 21 | ok | 21 for addresses that can't exist (pad > 30, sad > 30, or the adapter's own: 0 unless docmd set another); 3 for unknown names |
 | B.6.9-B.6.12 | destroy_link frees link, lock, bus; 4 for unknown lid | ok / open | A link mid-message is unaddressed (UNL/UNT), which B.6.11 doesn't foresee |
 | B.6.13-B.6.14, Obs B.6.6 | write, END on the last byte; length 0 does nothing | ok | |
 | B.6.15-B.6.22 | write: 4, 5 (over maxRecvSize, connection kept), waitlock, 11, 15, 23, size, 17 | ok | |
@@ -108,10 +108,9 @@ as above. Until the instrument search ends, `inst0` is refused (3) and other cal
 
 1. Pass control (V11.2 B.5.9): refused with 17. Interface links and docmd are checked on the simulated bus and
    with python-vxi11's InterfaceDevice; a vendor driver (Keysight Connection Expert's remote GPIB interface) not yet.
-2. Secondary addresses 7-30 (gpib-core's address byte holds 0-6).
-3. Judgment call: destroy_link of a link mid-message unaddresses the instrument (B.6.11).
-4. Owner decisions: links per connection rather than in total; more connections.
-5. The interrupt channel with a VISA that uses it (NI or Keysight on Windows) and a real instrument's SRQ.
-6. IEEE 488.2-1992 (now in `docs/specs/`): the B.4.5-B.4.16 sequences are settled (2026-12-20); still to check:
+2. Judgment call: destroy_link of a link mid-message unaddresses the instrument (B.6.11).
+3. Owner decisions: links per connection rather than in total; more connections.
+4. The interrupt channel with a VISA that uses it (NI or Keysight on Windows) and a real instrument's SRQ.
+5. IEEE 488.2-1992 (now in `docs/specs/`): the B.4.5-B.4.16 sequences are settled (2026-12-20); still to check:
    whether the extra UNT before MTA and the UNL/UNT after an END write are allowed (16.2.4), and §15's power-on
    IFC and handshake timeout.

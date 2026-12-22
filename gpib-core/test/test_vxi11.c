@@ -12,7 +12,7 @@
 
 /* --- fakes -------------------------------------------------------------------------------------------- */
 
-uint8_t gpib_addr = 5;
+uint16_t gpib_addr = 5;
 settings_t settings;
 void board_led_busy(bool busy) { (void)busy; }
 void trace_note(const char *fmt, ...) { (void)fmt; }
@@ -582,7 +582,7 @@ static void test_addresses(void)
 	assert(create_link(c, "ext1,9", false, &err) == 0 && err == 3);
 	l2 = link_ok(c, "gpib0,9,2");
 
-	const char *bad[] = { "inst1", "gpib1", "gpib0,", "gpib1,5", "gpib0,7,7", "gpib0,7x", "com1", "", "inst0,",
+	const char *bad[] = { "inst1", "gpib1", "gpib0,", "gpib1,5", "gpib0,7x", "com1", "", "inst0,",
 	                      "inst00,5", ",5",
 	                      "gpib0,1234567890123456789012345678901234567890123456789012345678901234567890" };
 	for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
@@ -592,6 +592,7 @@ static void test_addresses(void)
 	for (unsigned i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
 		assert(create_link(c, invalid[i], false, &err) == 0 && err == 21);
 	}
+	assert(simple(c, DESTROY_LINK, link_ok(c, "gpib0,7,30")) == 0);
 	link_ok(c, "gpib00,7,96"); /* interface 0 written "00", SAD 0 written 96 */
 	assert(write_end(c, 999, "X") == 4);
 

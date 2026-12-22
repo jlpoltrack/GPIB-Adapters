@@ -194,7 +194,7 @@ static void queue_cmd(uint8_t b)
 	s_q[s_nq++] = b;
 }
 
-static void queue_addr(uint8_t group, uint8_t addr)
+static void queue_addr(uint8_t group, uint16_t addr)
 {
 	queue_cmd(group | (addr & 0x1F));
 	if (addr >> 5)

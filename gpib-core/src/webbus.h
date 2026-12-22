@@ -16,7 +16,7 @@ enum { WB_OK, WB_NOT_READY, WB_BUSY, WB_NO_LISTENER, WB_TIMEOUT, WB_FAILED };
 typedef struct {
 	bool    scan, idn, read; /* scan (with *IDN?), or a write (read: then a read) */
 	uint8_t status;          /* WB_* */
-	uint8_t addr;            /* write or query */
+	uint16_t addr;           /* write or query (gpib_bus.h: may hold a secondary address) */
 	char    cmd[WEBBUS_CMD_MAX + 2]; /* as sent, with its LF */
 	uint8_t ndev;
 	struct {
@@ -28,7 +28,7 @@ typedef struct {
 } webbus_result_t;
 
 bool webbus_scan(bool idn);                                /* false while an action runs */
-bool webbus_send(uint8_t addr, const char *cmd, bool read); /* cmd goes with LF and EOI; false while an action runs */
+bool webbus_send(uint16_t addr, const char *cmd, bool read); /* cmd goes with LF and EOI; false while an action runs */
 bool webbus_run(void);                                     /* from the main loop: true once the action has ended */
 void webbus_cancel(void);                                  /* the asker went: ends it as WB_FAILED */
 const webbus_result_t *webbus_result(void);

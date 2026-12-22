@@ -289,8 +289,8 @@ static void numparser_addchar(char ch)
     }
 }
 
-#define MAX_SADDR (6u)
-extern uint8_t gpib_addr;
+#define MAX_SADDR (30u)
+extern uint16_t gpib_addr;
 void parser_finalize(void)
 {
     uint8_t paddr, saddr;
@@ -311,7 +311,7 @@ void parser_finalize(void)
         if ( (saddr >= 96) && (saddr <= (96+MAX_SADDR)) )
         {
             saddr -= 96;
-            gpib_addr = paddr | ((saddr+1)<<5);
+            gpib_addr = (uint16_t)(paddr | ((saddr+1u)<<5));
         }
     }
 }

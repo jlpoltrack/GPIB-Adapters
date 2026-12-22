@@ -107,6 +107,14 @@ static void test_secondary_address(void)
 	assert(run(&w) == GPIB_OK && d->in_len == 1);
 	gpib_job_t r = { .op = GPIB_OP_READ, .addr = addr, .buf = buf, .len = sizeof(buf) };
 	assert(run(&r) == GPIB_OK && r.end && r.done == 15);
+
+	/* the highest secondary address, and one that shares its low bits: only the right one listens */
+	setup();
+	sim_dev_t *hi = sim_add(7, 30), *lo = sim_add(7, 22);
+	w.addr = GPIB_ADDR(7, 30);
+	assert(run(&w) == GPIB_OK && hi->in_len == 1 && lo->in_len == 0);
+	w.addr = GPIB_ADDR(7, 14);
+	assert(run(&w) == GPIB_NO_LISTENER);
 }
 
 static void test_two_instruments(void)

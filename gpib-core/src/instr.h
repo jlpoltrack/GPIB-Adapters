@@ -9,7 +9,7 @@
 
 #define INSTR_ID_MAX 50 /* characters, as the USB serial string */
 
-extern uint8_t gpib_addr; /* found by auto-ID (fallback 1), or set by '!addr' */
+extern uint16_t gpib_addr; /* found by auto-ID (fallback 1), or set by '!addr' */
 
 void instr_init(void);
 /* Blocking start-up: waits for the bus, finds the instrument and reads its ID. idle() runs every 10 ms or so

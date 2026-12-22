@@ -9,7 +9,7 @@
 
 /* --- fakes -------------------------------------------------------------------------------------------- */
 
-uint8_t gpib_addr = 5;
+uint16_t gpib_addr = 5;
 static char s_readterm;
 char instr_get_readterm(void) { return s_readterm; }
 

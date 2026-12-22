@@ -30,7 +30,7 @@ static uint8_t wb_status(gpib_status_t st)
 	     : WB_FAILED;
 }
 
-static void submit(uint8_t op, uint8_t addr, uint8_t flags, uint8_t *buf, uint16_t len, uint32_t tmo)
+static void submit(uint8_t op, uint16_t addr, uint8_t flags, uint8_t *buf, uint16_t len, uint32_t tmo)
 {
 	s_job = (gpib_job_t){ .op = op, .addr = addr, .flags = flags, .term = '\n', .buf = buf, .len = len,
 	                      .timeout_ms = tmo };
@@ -41,7 +41,7 @@ static void submit(uint8_t op, uint8_t addr, uint8_t flags, uint8_t *buf, uint16
 }
 
 /* a query's write keeps the bus (no END) so no other front end's job comes between it and the read */
-static void write_to(uint8_t addr, const char *s, uint16_t len, bool then_read)
+static void write_to(uint16_t addr, const char *s, uint16_t len, bool then_read)
 {
 	s_state = S_WRITE;
 	gpib_ren(true); /* as the other front ends: a VXI-11 client may have left it false */
@@ -87,7 +87,7 @@ bool webbus_scan(bool idn)
 	return true;
 }
 
-bool webbus_send(uint8_t addr, const char *cmd, bool read)
+bool webbus_send(uint16_t addr, const char *cmd, bool read)
 {
 	if (s_state != S_IDLE)
 		return false;

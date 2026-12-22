@@ -31,7 +31,7 @@ struct {
 	uint32_t pins_on;     /* LED, D+ hold, GPIB and trace pins driven (CMD_PINS) */
 } volatile bringup;
 
-uint8_t gpib_addr = 1; /* no autoid here: the Prologix default address */
+uint16_t gpib_addr = 1; /* no autoid here: the Prologix default address */
 
 /* vsnprintf links malloc but never calls it for a string buffer: no heap */
 void *_sbrk(int incr)

@@ -49,7 +49,7 @@ and only while it was the last side to use the bus; the serial port polls only o
 Controller mode, as in the Prologix manual: `++addr`, `++auto`, `++clr`, `++eoi`, `++eos`, `++eot_enable`, `++eot_char`,
 `++ifc`, `++llo`, `++loc`, `++mode` (controller only), `++read [eoi|<char>]`, `++read_tmo_ms`, `++rst`, `++savecfg`,
 `++spoll`, `++srq`, `++trg`, `++ver`, `++help`. `++addr` defaults to the instrument found at start-up, and setting it to that address keeps it following auto-ID (an instrument swap needs no new `++addr`). Secondary
-addresses are limited to 96–102.
+addresses are written 96–126 (0–30), as in `++addr 9 96`.
 
 Extensions:
 
@@ -101,4 +101,5 @@ write nothing, and the web flasher waits 2 s after a download before saying it i
 - SRQ from another instrument queues a USBTMC notification every 100 ms, which can push out others.
 - Talk-only doesn't unaddress an instrument the same front end left addressed as talker.
 - An instrument that answers neither `*IDN?` nor `ID?` delays enumeration about 3 s.
-- Secondary addresses above 6 need a wider address type in `gpib_bus`.
+- `++scan` and the start-up search don't find instruments that answer only at a secondary address (the start-up search
+  tries secondary address 0): set those with `++addr`.

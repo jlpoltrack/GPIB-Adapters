@@ -67,9 +67,9 @@ static void reply(const char *s)
 
 /* --- configuration ---------------------------------------------------------------------------------- */
 
-static uint8_t addr(void)
+static uint16_t addr(void)
 {
-	return (settings.px_addr != SETTINGS_NO_ADDR) ? settings.px_addr : gpib_addr;
+	return (settings.px_addr != SETTINGS_NO_ADDR) ? (uint16_t)(settings.px_addr | (settings.px_addr_hi << 8)) : gpib_addr;
 }
 
 static void config_changed(void)
@@ -93,24 +93,24 @@ static bool parse_uint(const char *s, unsigned *v)
 	return true;
 }
 
-/* PAD 0..30, SAD 96..102 (the bus encodes secondary addresses 0..6) */
-static bool parse_addr(const char *pad, const char *sad, uint8_t *out)
+/* PAD 0..30, SAD 96..126 (secondary addresses 0..30) */
+static bool parse_addr(const char *pad, const char *sad, uint16_t *out)
 {
 	unsigned p, s;
 
 	if (!parse_uint(pad, &p) || (p > 30))
 		return false;
 	if (!sad) {
-		*out = (uint8_t)p;
+		*out = (uint16_t)p;
 		return true;
 	}
-	if (!parse_uint(sad, &s) || (s < 96) || (s > 102))
+	if (!parse_uint(sad, &s) || (s < 96) || (s > 126))
 		return false;
-	*out = (uint8_t)(p | ((s - 96 + 1) << 5));
+	*out = GPIB_ADDR(p, s - 96);
 	return true;
 }
 
-static void put_addr(uint8_t a)
+static void put_addr(uint16_t a)
 {
 	put_uint(a & 0x1Fu);
 	if (a >> 5) {
@@ -155,7 +155,7 @@ static void start_read(uint8_t flags, uint8_t term)
 	P->state = PX_READ_MORE; /* submits once the port has room for a chunk */
 }
 
-static void start_job(uint8_t op, uint8_t a, uint8_t kind)
+static void start_job(uint8_t op, uint16_t a, uint8_t kind)
 {
 	P->job = (gpib_job_t){ .op = op, .addr = a, .buf = &P->status, .timeout_ms = (op == GPIB_OP_SPOLL) ? settings.px_read_tmo_ms : 1000 };
 	submit(&P->job);
@@ -225,7 +225,7 @@ static void command(char *line)
 	char *argv[32];
 	int argc = 0;
 	unsigned v;
-	uint8_t a;
+	uint16_t a;
 
 	for (char *p = line; *p && (argc < 32);) {
 		while (*p == ' ' || *p == '\t')
@@ -249,7 +249,8 @@ static void command(char *line)
 			endl();
 		} else if (parse_addr(argv[1], (argc > 2) ? argv[2] : NULL, &a)) {
 			/* the found instrument's address keeps following auto-ID, so a later instrument swap still works */
-			settings.px_addr = (a == gpib_addr) ? SETTINGS_NO_ADDR : a;
+			settings.px_addr = (a == gpib_addr) ? SETTINGS_NO_ADDR : (uint8_t)a;
+			settings.px_addr_hi = (a == gpib_addr) ? 0 : (a >> 8);
 			config_changed();
 		}
 	} else if (!strcmp(c, "auto")) {
@@ -351,7 +352,7 @@ static void command(char *line)
 		}
 		if (!strcmp(argv[1], "quiet")) { /* ++autoid quiet [address]: default the current one */
 			a = addr();
-			if (((argc > 2) && (!parse_uint(argv[2], &v) || (v > 30) || !(a = (uint8_t)v))) || !settings_quiet(a))
+			if (((argc > 2) && (!parse_uint(argv[2], &v) || (v > 30) || !(a = (uint16_t)v))) || !settings_quiet(a))
 				reply("quiet needs an address 1-30");
 			return;
 		}

@@ -7,9 +7,10 @@
 /* GPIB controller operations as non-blocking jobs, shared by the front ends. gpib_task() runs them from the main
  * loop. An owner keeps the bus while it leaves an instrument addressed (a message split over several jobs); a
  * priority job (serial poll) may still run between the bytes of a write, or before a read's first byte.
- * Addresses: bits 0-4 primary, bits 5-7 secondary + 1 (0 = none). */
+ * Addresses: bits 0-4 primary, bits 5-9 secondary (0-30) + 1, 0 = none: GPIB_ADDR(). */
 
-#define GPIB_NO_ADDR 0xFF
+#define GPIB_NO_ADDR 0xFF /* no instrument's: primary 31 */
+#define GPIB_ADDR(pad, sad) ((uint16_t)((pad) | (((sad) + 1u) << 5)))
 
 typedef enum { GPIB_OK, GPIB_PENDING, GPIB_TIMEOUT, GPIB_ABORTED, GPIB_NO_LISTENER } gpib_status_t; /* a zeroed job is not pending */
 typedef enum { GPIB_PHASE_NONE, GPIB_PHASE_ADDRESS, GPIB_PHASE_COMMAND, GPIB_PHASE_WRITE, GPIB_PHASE_READ } gpib_phase_t;
@@ -48,7 +49,8 @@ enum { GPIB_OWNER_PRIO = GPIB_OWNERS, GPIB_OWNER_BUS, GPIB_OWNER_CODES };
 
 typedef struct gpib_job {
 	/* request */
-	uint8_t  op, addr, flags, term;
+	uint8_t  op, flags, term;
+	uint16_t addr;
 	uint8_t *buf;
 	uint16_t len;
 	uint32_t timeout_ms;  /* from when the job starts; 0 = until aborted */
@@ -68,7 +70,8 @@ typedef struct gpib_job {
 typedef struct {
 	gpib_status_t status;
 	gpib_phase_t  phase;
-	uint8_t       op, addr;
+	uint8_t       op;
+	uint16_t      addr;
 } gpib_error_t;
 
 void gpib_init(void);

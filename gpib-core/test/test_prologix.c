@@ -13,7 +13,7 @@
 
 /* --- fakes -------------------------------------------------------------------------------------------- */
 
-uint8_t gpib_addr = 5;
+uint16_t gpib_addr = 5;
 uint8_t _settings_start[2 * BOARD_FLASH_PAGE_SIZE];
 static int s_resets, s_bootloader;
 static jmp_buf s_noreturn; /* board_reset() and board_enter_bootloader() don't return */
@@ -115,12 +115,20 @@ static void test_addr(void)
 	send("++addr 9 96\n++addr\n++addr 31\n++addr\n");
 	run();
 	assert(out_is("9 96\r\n9 96\r\n"));
+	send("++addr 9 126\n++addr\n++addr 9 127\n++addr\n");
+	run();
+	assert(out_is("9 126\r\n9 126\r\n"));
+	settings_flush();
+	settings_init();
+	send("++addr\n"); /* all of it saved */
+	run();
+	assert(out_is("9 126\r\n"));
 	send("++addr 5\n"); /* the autoid instrument: not pinned, follows a new one */
 	run();
 	gpib_addr = 8;
 	send("++addr\n");
 	run();
-	assert(out_is("8\r\n") && settings.px_addr == SETTINGS_NO_ADDR);
+	assert(out_is("8\r\n") && settings.px_addr == SETTINGS_NO_ADDR && !settings.px_addr_hi);
 	gpib_addr = 5;
 }
 

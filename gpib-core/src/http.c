@@ -1,5 +1,6 @@
 #include <string.h>
 #include "http.h"
+#include "gpib_bus.h"
 #include "netcfg.h"
 #include "settings.h"
 #include "instr.h"
@@ -138,6 +139,16 @@ static void out_u(out_t *o, uint32_t v)
 		v /= 10u;
 	} while (v);
 	outs(o, p);
+}
+
+/* "5", or "5,1" with a secondary address */
+static void out_gpib(out_t *o, uint16_t addr)
+{
+	out_u(o, addr & 0x1Fu);
+	if (addr >> 5) {
+		outs(o, ",");
+		out_u(o, (addr >> 5) - 1u);
+	}
 }
 
 static void out_ip(out_t *o, const uint8_t ip[4])
@@ -313,7 +324,7 @@ static void page_home(out_t *o, const http_t *h, const info_t *in)
 		        "closed.</td></tr>\n");
 	} else {
 		row(o, "GPIB address");
-		out_u(o, gpib_addr);
+		out_gpib(o, gpib_addr);
 		outs(o, "</td></tr>\n");
 		row(o, "Identification");
 		if (id[0])
@@ -405,8 +416,8 @@ static void page_home(out_t *o, const http_t *h, const info_t *in)
 	outs(o, "<input name=\"qaddr\" class=\"n\" inputmode=\"numeric\" value=\"");
 	if ((settings.autoid == AUTOID_QUIET) && settings_quiet_addr_ok())
 		out_u(o, settings.gpib_addr);
-	outs(o, "\"> <span class=\"sub\">GPIB address 1-30; only for Quiet, which skips the search for the "
-	        "instrument, *IDN? and the REN pulse (only the power-up IFC remains)</span></td></tr>\n</table>\n"
+	outs(o, "\"> <span class=\"sub\">Used only with Quiet: your instrument's GPIB address, 1-30. Quiet "
+	        "is for older instruments that hang when searched for or asked *IDN?</span></td></tr>\n</table>\n"
 	        "<p><button>Save</button> <span class=\"sub\">Applies at the next reset: power, <code>++rst</code> or "
 	        "<code>!reset</code>.</span></p></form>\n");
 	if (board_update_supported())
@@ -453,7 +464,7 @@ static void bus_result(out_t *o)
 	outs(o, "<code>");
 	esc(o, r->cmd);
 	outs(o, "</code> to GPIB ");
-	out_u(o, r->addr);
+	out_gpib(o, r->addr);
 	outs(o, "</td></tr>\n");
 	if (r->read) {
 		row(o, "Reply");
@@ -475,7 +486,7 @@ static void page_bus(out_t *o, const http_t *h, const info_t *in)
 {
 	static const char *const msg[] = {
 		[BUS_BUSY] = "Another bus action from this page is running: try again.",
-		[BUS_BAD_ADDR] = "The GPIB address is 0-30.", [BUS_NO_CMD] = "Type a command to send.",
+		[BUS_BAD_ADDR] = "The GPIB address is 0-30, with a secondary address 5,1 (also 0-30).", [BUS_NO_CMD] = "Type a command to send.",
 		[BUS_BAD] = "Unknown action.",
 	};
 	const webbus_result_t *r = webbus_result();
@@ -500,9 +511,9 @@ static void page_bus(out_t *o, const http_t *h, const info_t *in)
 
 	outs(o, "<h2>Send a command</h2>\n<form method=\"post\" action=\"/bus\"><table>\n");
 	row(o, "GPIB address");
-	outs(o, "<input name=\"addr\" class=\"n\" inputmode=\"numeric\" value=\"");
-	out_u(o, (mine && !r->scan) ? r->addr : gpib_addr);
-	outs(o, "\"></td></tr>\n");
+	outs(o, "<input name=\"addr\" class=\"n\" value=\"");
+	out_gpib(o, (mine && !r->scan) ? r->addr : gpib_addr);
+	outs(o, "\"> <span class=\"sub\">0-30; with a secondary address (0-30): 5,1</span></td></tr>\n");
 	row(o, "Command");
 	outs(o, "<input name=\"cmd\" maxlength=\"200\" style=\"width:100%\" placeholder=\"*IDN?\" value=\"");
 	if (mine && !r->scan)
@@ -527,7 +538,7 @@ static void page_ident(out_t *o, const info_t *in)
 	outs(o, "</FirmwareRevision>\n  <ManufacturerDescription>LAN to GPIB adapter; ");
 	if (instr_ready()) {
 		outs(o, "GPIB ");
-		out_u(o, gpib_addr);
+		out_gpib(o, gpib_addr);
 		outs(o, ": ");
 		esc(o, instr_id()[0] ? instr_id() : "no instrument found");
 	} else {
@@ -689,6 +700,24 @@ static int number(const char *s)
 	return (n && !*s && (v <= 999)) ? v : -1;
 }
 
+/* "PAD" or "PAD,SAD": SAD 0-30 or, as Prologix and VISA write it, 96-126. Cuts s at the comma */
+static bool gpib_address_of(char *s, uint16_t *addr)
+{
+	char *c = strchr(s, ',');
+	if (c) {
+		*c++ = '\0';
+		trim(s);
+		trim(c);
+	}
+	int pad = number(s), sad = c ? number(c) : 0;
+	if ((sad >= 96) && (sad <= 126))
+		sad -= 96;
+	if ((pad < 0) || (pad > 30) || (sad < 0) || (sad > 30))
+		return false;
+	*addr = c ? GPIB_ADDR((unsigned)pad, (unsigned)sad) : (uint16_t)pad;
+	return true;
+}
+
 static uint8_t apply_form(const char *b)
 {
 	char mode[8] = "", ip[16] = "", mask[16] = "", gw[16] = "", name[NETCFG_NAME_MAX + 2] = "";
@@ -780,12 +809,12 @@ static uint8_t apply_bus(http_t *h, const char *b)
 		form_get(b, "addr", qaddr, sizeof(qaddr));
 		form_get(b, "cmd", cmd, sizeof(cmd));
 		trim(qaddr);
-		int a = number(qaddr);
-		if ((a < 0) || (a > 30))
+		uint16_t a;
+		if (!gpib_address_of(qaddr, &a))
 			return BUS_BAD_ADDR;
 		if (!cmd[0])
 			return BUS_NO_CMD;
-		if (!webbus_send((uint8_t)a, cmd, query))
+		if (!webbus_send(a, cmd, query))
 			return BUS_BUSY;
 	}
 	s_bus_owner = h;

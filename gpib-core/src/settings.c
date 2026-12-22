@@ -183,13 +183,13 @@ void settings_flush(void)
 	}
 }
 
-bool settings_quiet(uint8_t addr)
+bool settings_quiet(uint16_t addr)
 {
 	if ((addr < 1) || (addr > 30))
 		return false;
 	if ((settings.autoid != AUTOID_QUIET) || (settings.gpib_addr != addr)) {
 		settings.autoid = AUTOID_QUIET;
-		settings.gpib_addr = addr;
+		settings.gpib_addr = (uint8_t)addr;
 		memset(settings.id, 0, sizeof(settings.id)); /* the cache would name another instrument once auto-ID is back */
 		settings_changed();
 	}

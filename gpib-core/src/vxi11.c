@@ -91,7 +91,7 @@ typedef struct {
 	bool        intf;               /* a link to the interface (VXI-11.2 B.1.3); addr is then GPIB_NO_ADDR */
 	bool        srq_on;             /* device_enable_srq; kept with or without an interrupt channel (Obs B.6.21) */
 	bool        end_after;          /* locked out while its connection's job ran: job_done ends the message */
-	uint8_t     addr;
+	uint16_t    addr;
 	uint8_t     handle_len;
 	uint8_t     handle[HANDLE_MAX]; /* sent back unchanged in device_intr_srq (B.6.111) */
 	uint32_t    id;
@@ -342,11 +342,11 @@ static bool interface_name(const char *b, uint32_t n)
 	return true;
 }
 
-/* "inst0" is the instrument auto-ID found; "<interface>,PAD[,SAD]" any address, SAD 0-6 or 96-102, where the
+/* "inst0" is the instrument auto-ID found; "<interface>,PAD[,SAD]" any address, SAD 0-30 or 96-126, where the
  * interface is gpib0, gpib, hpibN, inst0 or the name set by 'net vxi'; the interface name alone (not inst0) is a
  * link to the interface: *addr GPIB_NO_ADDR. Returns ERR_NONE, ERR_ADDRESS (no such GPIB address) or
  * ERR_NOT_ACCESSIBLE. */
-static uint32_t parse_device(const uint8_t *s, uint32_t n, uint8_t *addr)
+static uint32_t parse_device(const uint8_t *s, uint32_t n, uint16_t *addr)
 {
 	char b[DEVICE_NAME_MAX + 1];
 	unsigned v[2] = { 0, 0 }, nv = 0;
@@ -385,14 +385,10 @@ static uint32_t parse_device(const uint8_t *s, uint32_t n, uint8_t *addr)
 			v[1] -= 96u;
 		if (v[1] > 30u)
 			return ERR_ADDRESS;
-		if (v[1] > 6u) /* a real address, but gpib-core's address byte holds only 0-6 */
-			return ERR_NOT_ACCESSIBLE;
 	}
 	if ((v[0] == gpib_address()) || (v[0] > 30u)) /* the adapter's own address: 0 unless docmd set another */
 		return ERR_ADDRESS;
-	if (nv == 2)
-		v[0] |= (v[1] + 1u) << 5;
-	*addr = (uint8_t)v[0];
+	*addr = (nv == 2) ? GPIB_ADDR(v[0], v[1]) : (uint16_t)v[0];
 	return ERR_NONE;
 }
 
@@ -419,7 +415,7 @@ static void create_link(vxi_conn_t *c, xdr_in_t *in)
 		return;
 	}
 
-	uint8_t addr = 0;
+	uint16_t addr = 0;
 	uint32_t err = (n > DEVICE_NAME_MAX) ? ERR_NOT_ACCESSIBLE : parse_device(name, n, &addr);
 	link_t *l = NULL;
 	for (unsigned i = 0; !err && (i < VXI_MAX_LINKS) && !l; i++)

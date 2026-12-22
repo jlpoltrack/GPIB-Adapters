@@ -178,6 +178,8 @@ static void test_commands(void)
 
 	assert(cmd("addr 9", NULL) == 0 && gpib_addr == 9);
 	assert(cmd("addr 9 2", NULL) == 0 && gpib_addr == (9 | (3 << 5)));
+	assert(cmd("addr 9 30", NULL) == 0 && gpib_addr == (9 | (31 << 5)));
+	assert(cmd("addr 9 98", NULL) == 0 && gpib_addr == (9 | (3 << 5)));
 	assert(cmd("addr 40", NULL) == 0 && gpib_addr == (9 | (3 << 5))); /* out of range: unchanged */
 
 	if (!setjmp(s_noreturn))

@@ -61,6 +61,8 @@ copies in `gpib-core/docs/specs/`, see AGENTS.md) and update that checklist with
 - v0.5.0 on board 1 (not yet on hardware): Quiet start-up with the HP 3456A (log shows no search; VISA and the
   page still reach it), `/bus` scan with and without `*IDN?`, a query and a write, and a browser tab closed during a
   scan (the next one starts). On a USBGPIB-STM32: `++autoid quiet 6` from the web flasher's Instrument tab.
+- Secondary addresses 0-30 (after v0.5.0, not yet on hardware): a query to an instrument that needs one, from `/bus`
+  (`9,12`), VXI-11 (`gpib0,9,12`) and Prologix (`++addr 9 108`).
 - USBGPIB-WCH V1.1 (ordered at JLC 2026-12-10): first bring-up (`USBGPIB-WCH/docs/firmware.md`). D2 was turned to
   the silk in JLC's preview: drive PC3 over SDI to check it lights, and record the result in Tools-KiCad's
   `docs/gotchas/jlc.md` (C2297).

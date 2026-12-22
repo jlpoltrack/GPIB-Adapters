@@ -18,7 +18,7 @@ void board_flash_write(const void *dst, const void *src, unsigned len) { memcpy(
 void board_get_uid_hex(char *buf) { strcpy(buf, "0123456789ABCDEF01234567"); }
 static uint32_t s_now;
 uint32_t board_millis(void) { return s_now; }
-uint8_t gpib_addr = 7;
+uint16_t gpib_addr = 7;
 static const char *s_id = "ACME,<M1> & co,42,1.0";
 const char *instr_id(void) { return s_id; }
 static bool s_ready = true;
@@ -80,7 +80,7 @@ bool webbus_scan(bool idn)
 	s_wb.idn = idn;
 	return wb_start();
 }
-bool webbus_send(uint8_t addr, const char *cmd, bool read)
+bool webbus_send(uint16_t addr, const char *cmd, bool read)
 {
 	s_wb.scan = false;
 	s_wb.addr = addr;
@@ -325,7 +325,7 @@ static void test_bus(void)
 	assert(strstr(get("GET / HTTP/1.1\r\n\r\n", 1000, 100000), "<a href=\"/bus\">"));
 	const char *r = get("GET /bus HTTP/1.1\r\n\r\n", 1000, 100000);
 	assert(!strncmp(r, "HTTP/1.1 200 OK", 15) && strstr(r, "text/html") && (content_length(r) == strlen(body_of(r))));
-	assert(strstr(r, "value=\"scan\"") && strstr(r, "name=\"addr\" class=\"n\" inputmode=\"numeric\" value=\"7\""));
+	assert(strstr(r, "value=\"scan\"") && strstr(r, "name=\"addr\" class=\"n\" value=\"7\""));
 	assert(!strstr(r, "<h2>Found") && !strstr(r, "<h2>Result"));
 
 	/* a scan with *IDN?: the page waits for it, then lists what answered */
@@ -350,9 +350,15 @@ static void test_bus(void)
 	r = post_bus("do=query&addr=12&cmd=MEAS%3AVOLT%3F");
 	assert((s_wb.addr == 12) && s_wb.read && !strcmp(s_wb.cmd, "MEAS:VOLT?"));
 	assert(strstr(r, "<pre>+1.234&lt;E-3</pre>") && strstr(r, "10 bytes") && strstr(r, "value=\"MEAS:VOLT?\""));
-	assert(strstr(r, "inputmode=\"numeric\" value=\"12\"") && strstr(r, "X-Frame-Options: DENY"));
+	assert(strstr(r, "class=\"n\" value=\"12\"") && strstr(r, "X-Frame-Options: DENY"));
 	post_bus("do=query&addr=0014&cmd=X");
 	assert(s_wb.addr == 14);
+	r = post_bus("do=query&addr=5%2C+9&cmd=X"); /* secondary address, as 0-30 or 96-126 */
+	assert((s_wb.addr == (5 | (10 << 5))) && strstr(r, "class=\"n\" value=\"5,9\"") && strstr(r, "</code> to GPIB 5,9<"));
+	post_bus("do=write&addr=30%2C126&cmd=X");
+	assert(s_wb.addr == (30 | (31 << 5)));
+	post_bus("do=write&addr=5%2C0&cmd=X");
+	assert(s_wb.addr == (5 | (1 << 5)));
 	s_wb.reply_len = 0;
 	r = post_bus("do=write&addr=12&cmd=*RST");
 	assert(!s_wb.read && !strcmp(s_wb.cmd, "*RST") && !strstr(r, "Reply"));
@@ -362,8 +368,14 @@ static void test_bus(void)
 
 	/* refused before anything starts */
 	int starts = s_wb_starts;
-	assert(strstr(post_bus("do=query&addr=31&cmd=X"), "The GPIB address is 0-30."));
-	assert(strstr(post_bus("do=query&addr=&cmd=X"), "The GPIB address is 0-30."));
+	assert(strstr(post_bus("do=query&addr=31&cmd=X"), "The GPIB address is 0-30"));
+	assert(strstr(post_bus("do=query&addr=&cmd=X"), "The GPIB address is 0-30"));
+	static const char *const bad_sad[] = { "5%2C31", "5%2C95", "5%2C127", "5%2C", "%2C1", "5%2C1%2C2", "31%2C1", "5.1" };
+	for (unsigned i = 0; i < sizeof(bad_sad) / sizeof(bad_sad[0]); i++) {
+		char f[48];
+		snprintf(f, sizeof(f), "do=query&addr=%s&cmd=X", bad_sad[i]);
+		assert(strstr(post_bus(f), "The GPIB address is 0-30"));
+	}
 	assert(strstr(post_bus("do=query&addr=3&cmd="), "Type a command"));
 	assert(strstr(post_bus("do=nothing"), "Unknown action"));
 	assert(s_wb_starts == starts);
