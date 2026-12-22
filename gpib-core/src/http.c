@@ -20,9 +20,9 @@ static const char *const s_autoid[] = {
 	[AUTOID_SLOWEST] = "slowest", [AUTOID_QUIET] = "quiet",
 };
 static const char *const s_autoid_text[] = {
-	[AUTOID_ON] = "Ask *IDN? (then ID?)", [AUTOID_OFF] = "Off: name it by its GPIB address",
+	[AUTOID_ON] = "Ask *IDN? (then ID?)", [AUTOID_OFF] = "Search, but don't ask its name",
 	[AUTOID_SLOW] = "Ask after 5 s", [AUTOID_SLOWER] = "Ask after 15 s", [AUTOID_SLOWEST] = "Ask after 30 s",
-	[AUTOID_QUIET] = "Quiet: no search or *IDN?, instrument at the address below",
+	[AUTOID_QUIET] = "Don't contact the instrument (for old ones that hang)",
 };
 _Static_assert(sizeof(s_autoid) / sizeof(s_autoid[0]) == AUTOID_MODES, "a form value for every auto-ID mode");
 enum { UPD_STAGED, UPD_PW, UPD_WAIT, UPD_LENGTH, UPD_TOO_LARGE, UPD_IMAGE, UPD_FLASH, UPD_SUPERSEDED };
@@ -310,7 +310,7 @@ static void page_home(out_t *o, const http_t *h, const info_t *in)
 	else if (h->msg == MSG_BAD_AUTOID)
 		outs(o, "<div class=\"msg bad\">Not saved: unknown instrument ID choice.</div>\n");
 	else if (h->msg == MSG_BAD_QUIET)
-		outs(o, "<div class=\"msg bad\">Not saved: Quiet needs the instrument's GPIB address, 1-30.</div>\n");
+		outs(o, "<div class=\"msg bad\">Not saved: &quot;Don't contact the instrument&quot; needs its GPIB address, 1-30.</div>\n");
 
 	if (in->net) { /* the address as text, for the VISA strings */
 		ip_text(in->st.ip, ipbuf);
@@ -402,7 +402,7 @@ static void page_home(out_t *o, const http_t *h, const info_t *in)
 	outs(o, "<input name=\"vxi\" maxlength=\"15\" value=\"");
 	esc(o, settings.vxi_intf);
 	outs(o, "\" placeholder=\"none\"> <span class=\"sub\">accepted besides gpib0, hpib and inst0</span></td></tr>\n");
-	row(o, "Instrument ID at start-up");
+	row(o, "At start-up");
 	outs(o, "<select name=\"autoid\">");
 	for (unsigned i = 0; i < sizeof(s_autoid) / sizeof(s_autoid[0]); i++) {
 		outs(o, "<option value=\"");
@@ -412,12 +412,12 @@ static void page_home(out_t *o, const http_t *h, const info_t *in)
 		outs(o, "</option>");
 	}
 	outs(o, "</select></td></tr>\n");
-	row(o, "Quiet address");
+	row(o, "Instrument address");
 	outs(o, "<input name=\"qaddr\" class=\"n\" inputmode=\"numeric\" value=\"");
 	if ((settings.autoid == AUTOID_QUIET) && settings_quiet_addr_ok())
 		out_u(o, settings.gpib_addr);
-	outs(o, "\"> <span class=\"sub\">Used only with Quiet: your instrument's GPIB address, 1-30. Quiet "
-	        "is for older instruments that hang when searched for or asked *IDN?</span></td></tr>\n</table>\n"
+	outs(o, "\"> <span class=\"sub\">1-30. Only needed with "
+	        "&quot;Don't contact the instrument&quot;.</span></td></tr>\n</table>\n"
 	        "<p><button>Save</button> <span class=\"sub\">Applies at the next reset: power, <code>++rst</code> or "
 	        "<code>!reset</code>.</span></p></form>\n");
 	if (board_update_supported())

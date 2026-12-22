@@ -26,17 +26,17 @@ instrument:
 **Secondary addresses:** the command box takes `5,1` (primary 5, secondary 1; both 0-30). The scan lists only
 instruments that answer at a primary address, so type the address of one that needs a secondary address.
 
-**Instrument ID at start-up** sets what the adapter does with the bus at power-on:
+**At start-up** sets what the adapter does with the bus at power-on:
 
 | Setting | At start-up the adapter |
 |---|---|
 | Ask `*IDN?` (at once, or after 5, 15 or 30 s) | searches the bus for the instrument, then asks its identity; the delays are for instruments that boot slowly |
-| Off | searches the bus, but asks nothing: the instrument is named by its GPIB address |
-| Quiet | does neither: it uses the instrument at the **Quiet address** you enter |
+| Search, but don't ask its name (`++autoid off`) | searches the bus, but asks nothing: the instrument is named by its GPIB address |
+| Don't contact the instrument (`++autoid quiet`) | does neither: it uses the instrument at the **Instrument address** you enter |
 
-Use Quiet for an older instrument that hangs or shows an error when the adapter starts. The adapter then sends only
+Use "Don't contact the instrument" for an older instrument that hangs or shows an error when the adapter starts. The adapter then sends only
 an interface clear (IFC) at power-on and leaves the bus alone until a program, or the web page's bus tools, uses it.
-The Quiet address is the instrument's own GPIB address (1-30, no secondary address); the other settings ignore it.
+The instrument address is 1-30, without a secondary address; the other settings ignore it.
 
 ## Hardware notes
 

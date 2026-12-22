@@ -34,7 +34,7 @@ bcdDevice holds only 0.5 (0x005x).
 **Unreleased**
 - **All boards, secondary addresses:** 0-30 everywhere (was 0-6): VXI-11 `gpib0,9,12`, Prologix `++addr 9 108`,
   `!addr 9 12`, and new in the LANGPIB-WCH web page's command box, `9,12`. The scan still lists primary addresses only.
-- **LANGPIB-WCH web page:** clearer help for Quiet start-up ([README](LANGPIB-WCH/README.md#web-page)).
+- **LANGPIB-WCH web page:** clearer start-up settings; Quiet is now "Don't contact the instrument" ([README](LANGPIB-WCH/README.md#web-page)).
 
 **v0.5.0**
 - **All boards, Quiet start-up:** for older instruments that hang on the start-up search or `*IDN?`. With

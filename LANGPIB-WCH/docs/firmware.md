@@ -196,7 +196,7 @@ bits (a plain XOR fold gave every board of one chip lot the same last two bytes,
 - **Web page** (gpib-core `http.c`, TCP 80, three connections, a new one replaces the oldest):
   - `/`: the instrument (GPIB address, `*IDN?`, VISA strings), the network (address, mask, gateway, MAC), serial and
     firmware, a link to `/bus`, and a form for the settings (`POST /net`, the same `net` command, plus the start-up
-    instrument ID query: on, off, after 5, 15 or 30 s, or Quiet with the instrument's address (no search, `*IDN?`
+    instrument ID query: on, off, after 5, 15 or 30 s, or Quiet, shown as "Don't contact the instrument", with its address (no search, `*IDN?`
     or REN pulse; the power-up IFC remains), as `++autoid`; invalid
     values are refused with a message, nothing changes), and the firmware update form (`POST /update`, below; a password field only once one is set). While the
     instrument search runs, "Searching for an instrument" in place of the instrument and VISA strings.

@@ -297,7 +297,7 @@ static void test_form(void)
 	for (unsigned i = 0; i < sizeof(bad_q) / sizeof(bad_q[0]); i++) {
 		char f[64];
 		snprintf(f, sizeof(f), "mode=dhcp&autoid=quiet%s", bad_q[i]);
-		assert(strstr(post(f), "msg bad") && strstr(s_out, "Quiet needs") && (settings.autoid == AUTOID_SLOWER));
+		assert(strstr(post(f), "msg bad") && strstr(s_out, "needs its GPIB address, 1-30.") && (settings.autoid == AUTOID_SLOWER));
 	}
 	strcpy(settings.id, "OLD,CACHE");
 	assert(strstr(post("mode=dhcp&autoid=quiet&qaddr=+9+"), "msg ok"));
