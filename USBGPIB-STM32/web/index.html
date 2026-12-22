@@ -83,15 +83,15 @@
         </form>
         <h2>USBTMC side</h2>
         <form id="adapter">
-          <label>Identify instrument at start-up
+          <label>At start-up
             <select name="autoid">
-              <option value="on">On</option><option value="slow">On, wait 5 s</option>
-              <option value="slower">On, wait 15 s</option><option value="slowest">On, wait 30 s</option>
-              <option value="off">Off (address only)</option>
-              <option value="quiet">Quiet: no search or *IDN?, instrument at this address</option>
+              <option value="on">Ask *IDN? (then ID?)</option><option value="slow">Ask after 5 s</option>
+              <option value="slower">Ask after 15 s</option><option value="slowest">Ask after 30 s</option>
+              <option value="off">Search, but don't ask its name</option>
+              <option value="quiet">Don't contact the instrument (for old ones that hang)</option>
             </select>
           </label>
-          <label id="quiet-row" hidden>Quiet: instrument's GPIB address <input id="quiet-addr" type="number" min="1" max="30" /></label>
+          <label id="quiet-row" hidden>Instrument's GPIB address (1-30) <input id="quiet-addr" type="number" min="1" max="30" /></label>
           <label>USB serial string
             <select name="idstring"><option value="normal">Full</option><option value="short">Short (20 characters)</option></select>
           </label>
