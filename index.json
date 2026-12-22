@@ -1,0 +1,13 @@
+{
+ "builds": [
+  {
+   "branch": "main",
+   "commit": "12982e79f50eb64d907d62d9422ac228cc411bda",
+   "files": {
+    "stm32": "USBGPIB-STM32-main-12982e7.bin",
+    "wch": "LANGPIB-WCH-main-12982e7.dfu"
+   },
+   "date": "2026-12-22"
+  }
+ ]
+}
